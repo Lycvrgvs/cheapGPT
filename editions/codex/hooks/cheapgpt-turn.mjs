@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 const START_MARKER = "<!-- cheapgpt:managed:start -->";
 const END_MARKER = "<!-- cheapgpt:managed:end -->";
@@ -52,7 +53,7 @@ function heartbeatContext(state, event) {
   const lines = [
     `CHEAPGPT HEARTBEAT: hook executed for current turn_id=${id}. CHEAPGPT ACTIVE: profile=${state.profile} preferred_root="${state.root}" planner="${state.planner}" reviewer="${state.reviewer}" sha=${sha}. Apply the repository CheapGPT orchestration policy to this turn. If the current managed block is unavailable in active context, recover it from AGENTS.md before planning, delegation, or implementation. If asked whether the CheapGPT hook executed for this turn, this heartbeat is direct runtime evidence. Confirm it without falling back to "I cannot verify whether Codex ran the hook."`,
     state.planningMode,
-    "Default this turn: state the route line first, with the routes your profile names, unless the user overrode; for a task in progress, resume from the task state your policy names before acting.",
+    "Begin work replies with cheapGPT · DIRECT or PLAN · current action. Resume the recorded route for ongoing work.",
   ];
   if (model) {
     lines.push(
@@ -140,7 +141,23 @@ async function main() {
     return;
   }
 
-  emitContext("UserPromptSubmit", heartbeatContext(state, event));
+  let context = heartbeatContext(state, event);
+  if (eventName === "UserPromptSubmit" && typeof event.prompt === "string" && event.prompt.trim()) {
+    // Keep the prompt off the process command line. A recording failure must
+    // never prevent the host from delivering the user's request.
+    const result = spawnSync(process.execPath, [path.join(root, ".cheapgpt", "cheapgpt.mjs"), "turn"], {
+      cwd: root, env: {...process.env, CHEAPGPT_TURN_SOURCE:'hook'}, input: event.prompt, encoding: "utf8", timeout: 8000, windowsHide: true
+    });
+    if (result.status === 0) {
+      const turn = JSON.parse(result.stdout);
+      if (turn.check) {
+        emitContext("UserPromptSubmit", "Live CheapGPT receipt. Reply only: cheapGPT · Hook confirmed · " + turn.check);
+        return;
+      }
+      context += '\nRecorded user turn ' + turn.turn + (turn.state ? ' | ' + turn.state + ' | resume with node .cheapgpt/cheapgpt.mjs report' : '');
+    } else context += "\nCheapGPT could not record this turn. Check the audit log before relying on it.";
+  }
+  emitContext("UserPromptSubmit", context);
 }
 
 main().catch(() => {

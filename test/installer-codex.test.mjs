@@ -54,7 +54,7 @@ test("empty repository install creates AGENTS.md, one block, state, and doctor p
     const profile = await loadProfile("ultracheap", DATA);
     const inner = extractProfileFromBlock(agents, "ultracheap");
     assert.equal(inner, profile.body.trim());
-    assert.match(agents, /luna-6-max/);
+    assert.match(agents, /Root \| gpt-6\.1-sol, medium/);
     assert.doesNotMatch(agents, /sol-6-high/);
     assert.doesNotMatch(agents, /sol-6-xhigh/);
     assert.doesNotMatch(agents, /sol-6-max/);
@@ -83,7 +83,7 @@ test("existing AGENTS.md user instructions survive installation", async () => {
     await cli(dir, ["install", "--profile", "cheap"]);
     const agents = await readFile(path.join(dir, "AGENTS.md"), "utf8");
     assert.match(agents, /Run npm test before completion\./);
-    assert.match(agents, /gpt-6\.1-sol at medium effort/);
+    assert.match(agents, /Root \| gpt-6\.1-sol, medium/);
     assert.ok(agents.startsWith("# Repository Rules"));
     const markers = countMarkers(agents);
     assert.equal(markers.start, 1);
@@ -109,12 +109,10 @@ test("install is idempotent and never duplicates the managed block", async () =>
   }
 });
 
-test("each profile installs only that profile's unique root text", async () => {
-  const cases = [
-    ["ultracheap", "luna-6-max", ["gpt-6.1-sol at medium effort", "gpt-6.1-sol at xhigh effort"]],
-    ["cheap", "gpt-6.1-sol at medium effort", ["luna-6-max", "gpt-6.1-sol at xhigh effort"]],
-    ["cheap-100", "gpt-6.1-sol at xhigh effort", ["luna-6-max", "gpt-6.1-sol at medium effort"]],
-  ];
+test("each profile installs only that profile's unique profile text", async () => {
+  const ids = ["ultracheap", "cheap", "cheap-100"];
+  const marker = (id) => `PROFILE: ${id}\n`;
+  const cases = ids.map(id => [id, marker(id), ids.filter(other => other !== id).map(marker)]);
   for (const [profile, unique, absent] of cases) {
     const dir = await tempDir();
     try {
@@ -140,8 +138,8 @@ test("update replaces only CheapGPT-owned content and can switch profiles", asyn
     await cli(dir, ["update", "--profile", "cheap"]);
     const agents = await readFile(path.join(dir, "AGENTS.md"), "utf8");
     assert.match(agents, /Keep me\./);
-    assert.match(agents, /gpt-6\.1-sol at medium effort/);
-    assert.match(agents, /mechanical builder/);
+    assert.match(agents, /Root \| gpt-6\.1-sol, medium/);
+    assert.match(agents, /Mechanical builder/);
     assert.doesNotMatch(agents, /roughly 5000 tokens/);
     assert.equal(countMarkers(agents).start, 1);
     const state = JSON.parse(await readFile(path.join(dir, ".cheapgpt", "state.json"), "utf8"));
@@ -157,14 +155,14 @@ test("modified managed block fails doctor and update unless --force", async () =
     await cli(dir, ["install", "--profile", "ultracheap"]);
     const agentsPath = path.join(dir, "AGENTS.md");
     const agents = await readFile(agentsPath, "utf8");
-    await writeFile(agentsPath, agents.replace("Preferred-root guidance", "TAMPERED-root guidance"));
+    await writeFile(agentsPath, agents.replace("## Launch", "TAMPERED-root guidance"));
     const doctor = await cli(dir, ["doctor"]);
     assert.equal(doctor.ok, false);
     await assert.rejects(() => cli(dir, ["update"]), /modified by hand/);
     const forced = await cli(dir, ["update", "--force"]);
     assert.equal(forced.ok, true);
     const restored = await readFile(agentsPath, "utf8");
-    assert.match(restored, /Preferred-root guidance/);
+    assert.match(restored, /## Launch/);
     assert.doesNotMatch(restored, /TAMPERED/);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -345,8 +343,8 @@ test("heartbeat hook uses nested Codex contract and includes turn_id", async () 
     assert.equal(typeof ctx, "string");
     assert.match(ctx, /CHEAPGPT HEARTBEAT: hook executed for current turn_id=turn-abc-123/);
     assert.match(ctx, /CHEAPGPT ACTIVE: profile=ultracheap/);
-    assert.match(ctx, /Preferred profile root: luna-6-max/);
-    assert.match(ctx, /CHEAPGPT TURN REMINDER/);
+    assert.match(ctx, /Preferred profile root: sol-6\.1-medium/);
+    assert.match(ctx, /cheapGPT ultracheap\./);
     assert.doesNotMatch(ctx, /PLANNING MODE:/);
     assert.doesNotMatch(ctx, /IMPLEMENTATION MODE:/);
     assert.ok(ctx.length < 6000);
@@ -379,8 +377,8 @@ test("compact recovery uses nested SessionStart contract and rehydrates the mana
     const ctx = payload.hookSpecificOutput.additionalContext;
     assert.match(ctx, /CHEAPGPT RECOVERY: SessionStart source=compact succeeded/);
     assert.ok(ctx.includes(block.trim()));
-    assert.match(ctx, /gpt-6\.1-sol at medium effort/);
-    assert.match(ctx, /CHEAPGPT cheap\./);
+    assert.match(ctx, /Root \| gpt-6\.1-sol, medium/);
+    assert.match(ctx, /cheapGPT cheap\./);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -409,15 +407,14 @@ test("mergeCheapgptHooks refuses malformed hooks.json", () => {
 });
 
 test("profiles keep their required structure and no blocking root-identity gate", async () => {
-  const legacy = await readFile(path.join(DATA, "profiles", "ultracheap.md"), "utf8");
-  for (const need of [/CavePrompt/, /UNRESOLVED/, /Preferred-root guidance:/, /FIX_NO_PLAN_CHANGES/, /RAPID/, /roughly 15000 tokens/]) assert.match(legacy, need);
-  for (const id of ["cheap", "cheap-100"]) {
-    const text = await readFile(path.join(DATA, "profiles", `${id}.md`), "utf8");
-    for (const need of [/## FLOW/, /END_FLOW/, /## MECHANICS/, /END_MECHANICS/, /## LAWS/, /## NOISE_VETO/, /## SIGNALS/, /\.cheapgpt\/cheapgpt\.mjs/, /### CARDS/, /native `spawn_agent`/]) assert.match(text, need);
-    assert.match(text, new RegExp(`^PROFILE: ${id}\\n`));
-  }
   for (const id of ["ultracheap", "cheap", "cheap-100"]) {
     const text = await readFile(path.join(DATA, "profiles", `${id}.md`), "utf8");
+    for (const need of [/## Launch/, /## Standalone/, /\.cheapgpt\/cheapgpt\.mjs/, /init DIRECT/, /init PLAN/,
+      /LOOP and ACCEPT/, /DETERMINISTIC/, /HYBRID/, /JUDGMENT/, /Builders implement every change and repair/,
+      /native `spawn_agent`/, /fork_turns: "none"/, /Mechanical builder \| gpt-6-luna, max/, /Reviewer \| gpt-6\.1-terra, medium/]) assert.match(text, need);
+    assert.doesNotMatch(text, /\bADOPT\b|loop-breaker|\| Breaker \|/i);
+    assert.ok(text.includes("Dynamic builder | gpt-6.1-terra, " + (id === "cheap-100" ? "max" : "medium")));
+    assert.match(text, new RegExp(`^PROFILE: ${id}\\n`));
     assert.doesNotMatch(text, /Required-root check:/);
     assert.doesNotMatch(text, /remain idle except/);
     assert.doesNotMatch(text, /You are the persistent (Luna|Sol-high|gpt-5\.6-sol|luna-6|sol-6)/);
@@ -428,7 +425,8 @@ test("catalog carries one turn reminder per profile and no full modes", async ()
   const catalog = JSON.parse(await readFile(path.join(DATA, "profiles", "catalog.json"), "utf8"));
   for (const id of ["ultracheap", "cheap", "cheap-100"]) {
     const meta = catalog.profiles[id];
-    assert.match(meta.planningMode, /^CHEAPGPT /);
+    assert.ok(meta.planningMode.startsWith(`cheapGPT ${id}.`));
+    assert.match(meta.planningMode, /DIRECT briefs dynamic.*PLAN uses the strong planner.*independent review.*Only the user accepts/);
     assert.equal(meta.implementationMode, "");
     assert.doesNotMatch(meta.planningMode, /PLANNING MODE:/);
     assert.doesNotMatch(meta.planningMode, /IMPLEMENTATION MODE:/);
@@ -436,13 +434,14 @@ test("catalog carries one turn reminder per profile and no full modes", async ()
   }
 });
 
-test("only cheap-100 routes its loop-breaker through Astra", async () => {
+test("only cheap-100 uses Astra as planner", async () => {
   for (const id of ["ultracheap", "cheap"]) {
     const text = await readFile(path.join(DATA, "profiles", `${id}.md`), "utf8");
+    assert.match(text, /Planner \| gpt-6\.1-sol, xhigh/);
     assert.doesNotMatch(text, /Astra|astra/);
   }
   const text = await readFile(path.join(DATA, "profiles", "cheap-100.md"), "utf8");
-  assert.match(text, /gpt-6-astra, xhigh/);
+  assert.match(text, /Planner \| gpt-6-astra, xhigh/);
 });
 
 test("doctor warns when installed packageVersion or hook script is stale", async () => {
