@@ -1,9 +1,2 @@
----
-card: accept
-state: ACCEPT
-role: root
-loads: status, in ACCEPT
----
-The release gate passed: deliver to the user.
-- `{{cmd}} report --final` opens your message: what changed, the real runs and checks, the split acceptance table, each item left to the user's judgment with what to try, and where the work is.
-- Record their reply: `{{cmd}} answer "<their words>"`. Acceptance → `advance DONE`. Feedback → `advance LOOP` (a re-plan seeded by their words).
+# ACCEPT
+Confirm current integrated evidence covers the whole goal. Return gaps or corrections through correct "reason" to LOOP. Route a changed goal anew. Report changes, observations, remaining uncertainty and usage by role including retries and total cost where known. Ask for acceptance once. Read the latest turn from audit including any attachment markers. Only after explicit acceptance on a new turn use accept "exact latest user turn". Keep merge, publication and deployment permissions separate.

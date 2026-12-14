@@ -41,8 +41,10 @@ export function buildRoles(root) { // root: an edition's folder, editions/<editi
   const profiles = {};
   for (const id of PROFILES) {
     profiles[id] = parseRoles(readFileSync(path.join(root, "profiles", `${id}.md`), "utf8"));
-    const builders = profiles[id].filter((r) => r.builder).map((r) => r.builder).sort();
-    if (builders.join() !== "dynamic,mechanical") throw new Error(`${id}: expected one dynamic and one mechanical builder`);
+    const roles = profiles[id].map(({ role }) => role).sort();
+    if (roles.join() !== "Dynamic builder,Mechanical builder,Planner,Reviewer,Root") {
+      throw new Error(`${id}: expected one root, planner, reviewer and each builder`);
+    }
   }
   return { schemaVersion: 1, package: "cheapGPT", version: catalog.packageVersion, edition: EDITION[harness], harness, profiles };
 }

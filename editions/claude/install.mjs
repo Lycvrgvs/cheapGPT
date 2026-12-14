@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
@@ -16,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { cloopMessage, detectCloop } from "../../cloop-guard.mjs";
 
-export const PACKAGE_VERSION = "1.10.4";
+export const PACKAGE_VERSION = "1.11.0";
 export const SCHEMA_VERSION = 1;
 export const START_MARKER = "<!-- cheapgpt:managed:start -->";
 export const END_MARKER = "<!-- cheapgpt:managed:end -->";
@@ -236,14 +237,26 @@ async function atomicWrite(filePath, contents) {
   }
 }
 
+// Import in this process so the hook receives the original stdin.
 function hookCommand() {
-  return `node "\${CLAUDE_PROJECT_DIR}/.claude/hooks/${HOOK_SCRIPT_NAME}"`;
+  const code = [
+    'const path = require(`node:path`), fs = require(`node:fs`)',
+    'let root = process.env.CLAUDE_PROJECT_DIR || process.cwd()',
+    'while (!fs.existsSync(path.join(root, `.cheapgpt`, `state.json`))) {',
+    '  if (root === path.dirname(root)) throw Error(`CheapGPT project not found`)',
+    '  root = path.dirname(root)',
+    '}',
+    'const CLAUDE_PROJECT_DIR = root; const script = `${CLAUDE_PROJECT_DIR}/.claude/hooks/' + HOOK_SCRIPT_NAME + '`',
+    'import(require(`node:url`).pathToFileURL(script).href)',
+  ].join("; ");
+  return "node -e '" + code + "'";
 }
 
 function isCheapgptHookHandler(handler) {
-  if (!handler || typeof handler !== "object") return false;
-  const command = `${handler.command || ""} ${handler.commandWindows || ""} ${handler.statusMessage || ""}`;
-  return command.includes(HOOK_SCRIPT_NAME) || command.includes(HOOK_TAG);
+  return [HOOK_TAG + "heartbeat", HOOK_TAG + "recovery"].includes(handler?.statusMessage)
+    || [handler?.command, handler?.commandWindows].some(
+      (command) => typeof command === "string" && command === hookCommand()
+    );
 }
 
 function cheapgptHookHandler(kind) {
@@ -267,16 +280,18 @@ export function mergeCheapgptHooks(existingJson, enabled) {
   if (parsed == null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new CheapgptError("Existing .claude/settings.json is not an object.", "HOOKS");
   }
+  if (!Object.hasOwn(parsed, "hooks")) parsed.hooks = {};
   if (!parsed.hooks || typeof parsed.hooks !== "object" || Array.isArray(parsed.hooks)) {
-    parsed.hooks = {};
+    throw new CheapgptError("Malformed hooks object.", "HOOKS");
   }
 
   const strip = (eventName) => {
     const groups = parsed.hooks[eventName];
-    if (!Array.isArray(groups)) return;
+    if (!Object.hasOwn(parsed.hooks, eventName)) return;
+    if (!Array.isArray(groups)) throw new CheapgptError("Malformed hook groups.", "HOOKS");
     const kept = [];
     for (const group of groups) {
-      if (!group || typeof group !== "object") {
+      if (!Array.isArray(group?.hooks) || group.hooks.some((h) => !h || typeof h !== "object" || Array.isArray(h))) {
         throw new CheapgptError(
           `Refusing to rewrite malformed ${eventName} hook group.`,
           "HOOKS"
@@ -336,30 +351,40 @@ export function hasCodexPermission(settingsText) {
 }
 
 export function cheapgptHookCount(hooksJson) {
-  if (!hooksJson) return { heartbeat: 0, recovery: 0 };
+  if (hooksJson == null) return { heartbeat: 0, recovery: 0 };
   let parsed;
   try {
     parsed = JSON.parse(hooksJson);
   } catch {
     return { heartbeat: 0, recovery: 0, malformed: true };
   }
-  const count = (eventName, kind) => {
-    const groups = parsed?.hooks?.[eventName];
-    if (!Array.isArray(groups)) return 0;
-    let n = 0;
+  const counts = { heartbeat: 0, recovery: 0 };
+  const hooks = parsed?.hooks;
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed) ||
+      (hooks !== undefined && (!hooks || typeof hooks !== "object" || Array.isArray(hooks)))) {
+    return { ...counts, malformed: true };
+  }
+  for (const [event, groups] of Object.entries(hooks || {})) {
+    if (!Array.isArray(groups)) return { ...counts, malformed: true };
     for (const group of groups) {
-      for (const handler of group?.hooks || []) {
-        if (isCheapgptHookHandler(handler) && String(handler.statusMessage || "").includes(kind)) {
-          n += 1;
+      if (!Array.isArray(group?.hooks)) return { ...counts, malformed: true };
+      for (const handler of group.hooks) {
+        if (!handler || typeof handler !== "object" || Array.isArray(handler)) {
+          return { ...counts, malformed: true };
+        }
+        if (!isCheapgptHookHandler(handler)) continue;
+        const kind = event === "UserPromptSubmit" ? "heartbeat" : "recovery";
+        counts[kind]++;
+        const matcher = event === "SessionStart" ? "compact" : undefined;
+        if (!["UserPromptSubmit", "SessionStart"].includes(event) ||
+            group.matcher !== matcher || !isDeepStrictEqual(handler, cheapgptHookHandler(kind))) {
+          counts.invalid = true;
         }
       }
     }
-    return n;
-  };
-  return {
-    heartbeat: count("UserPromptSubmit", "heartbeat"),
-    recovery: count("SessionStart", "recovery"),
-  };
+  }
+  if (parsed.disableAllHooks === true && (counts.heartbeat || counts.recovery)) counts.invalid = true;
+  return counts;
 }
 
 async function engineFiles(root) { // the engine's files, relative to .cheapgpt/: the engine, its flow and its cards
@@ -894,9 +919,10 @@ export async function doctorProject(projectRoot, sourceRoot = HERE) {
   }
 
   const hookCounts = cheapgptHookCount(inspect.hooksJson);
+  if (hookCounts.malformed) issues.push(".claude/settings.json is malformed");
+  if (hookCounts.invalid) issues.push("CheapGPT hook command or configuration differs from expected settings; run update");
   if (state?.hookMode === HOOK_MODE) {
     if (!inspect.hasHookScript) issues.push("missing .claude/hooks/cheapgpt-turn.mjs");
-    if (hookCounts.malformed) issues.push(".claude/settings.json is malformed");
     if (hookCounts.heartbeat !== 1) {
       issues.push(`expected exactly one CheapGPT UserPromptSubmit heartbeat hook, found ${hookCounts.heartbeat}`);
     }
@@ -904,13 +930,13 @@ export async function doctorProject(projectRoot, sourceRoot = HERE) {
       issues.push(`expected exactly one CheapGPT SessionStart compact recovery hook, found ${hookCounts.recovery}`);
     }
     try {
-      const expectedHook = await readFile(path.join(HERE, "hooks", HOOK_SCRIPT_NAME), "utf8");
-      const installedHook = await readTextIfExists(paths.hookScript);
-      if (installedHook != null && sha256(installedHook) !== sha256(expectedHook)) {
+      const expectedHook = await readFile(path.join(HERE, "hooks", HOOK_SCRIPT_NAME));
+      const installedHook = inspect.hasHookScript ? await readFile(paths.hookScript) : null;
+      if (installedHook != null && !installedHook.equals(expectedHook)) {
         warnings.push("installed CheapGPT hook script does not match current sources; run update");
       }
     } catch {
-      warnings.push("could not compare CheapGPT hook script to current sources");
+      issues.push("could not compare CheapGPT hook script to current sources");
     }
     warnings.push(
       "Claude Code runs project hooks only after you accept the workspace trust dialog; review them with /hooks. CLAUDE.md remains authoritative if hooks are skipped"
@@ -989,6 +1015,16 @@ export async function cli(argv = process.argv, options = {}) { // the command li
       return;
     }
     const jsonMode = argv.includes("--json");
+    const installing = !result.dryRun && ["install","update"].includes(result.command);
+    const health = installing ? await doctorProject(path.resolve(parseArgs(argv).project), options.sourceRoot || HERE)
+      : result.command === "doctor" ? result : null;
+    if (installing) result.doctor = health;
+    if (health && !health.ok) process.exitCode = 1;
+    if (health?.ok && health.hookMode && health.hookMode !== "none") {
+      const {randomBytes} = await import("node:crypto");
+      result.resumeCheck = "node .cheapgpt/cheapgpt.mjs hook-check --after " + new Date().toISOString();
+      result.hookCheck = "cheapGPT check " + randomBytes(6).toString("hex");
+    }
     if (jsonMode) {
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     } else if (result.command === "doctor") {
@@ -1004,7 +1040,21 @@ export async function cli(argv = process.argv, options = {}) { // the command li
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     } else {
       process.stdout.write(`CheapGPT ${result.command} complete (${result.profile || result.action || "ok"})\n`);
-      if (result.hookMode === HOOK_MODE) process.stdout.write("Hooks installed in .claude/settings.json. Accept the workspace trust dialog and review /hooks.\n");
+      if (installing) {
+        console.log("CheapGPT doctor: " + (health.ok ? "ok" : "FAILED"));
+        for (const issue of health.issues || []) console.log("issue: " + issue);
+        for (const warning of health.warnings || []) console.log("warning: " + warning);
+      }
+    }
+    if (!jsonMode && result.hookCheck) {
+      console.log("Hooks configured on disk. Live activation needs a message in the intended session.");
+      console.log("Claude Code: trust this project, review /hooks and check .claude/settings.json.");
+      console.log("Close and reopen the same conversation in this project. Review and approve the expected cheapGPT hooks, then tell the agent you are back.");
+      console.log("Agent: match the new message against the prompt returned by this command before continuing automatically:");
+      console.log(result.resumeCheck);
+      console.log("Fallback only if unconfirmed: send this line by itself:");
+      console.log(result.hookCheck);
+      console.log("Expect Hook confirmed with the same code. A previous timestamp alone is insufficient.");
     }
     if (result.command === "doctor" && result.ok === false) process.exitCode = 1;
   } catch (err) {

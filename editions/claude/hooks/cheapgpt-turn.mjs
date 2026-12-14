@@ -5,6 +5,7 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 
 const MAX_FIELD = 10000; // Claude Code caps each injected field at 10,000 characters.
 
@@ -43,7 +44,7 @@ function heartbeatContext(state, event) {
   const lines = [
     `CheapGPT heartbeat: the CheapGPT hook ran for prompt_id=${id}. Active profile=${state.profile}; preferred root=${state.root}; planner=${state.planner}; reviewer=${state.reviewer}; block sha=${sha}. The CheapGPT orchestration policy in ${file} applies to this turn; if it is not in context, re-read the managed block from ${file} before planning, delegation, or implementation. This heartbeat is direct evidence that the hook ran for this prompt.`,
     state.planningMode,
-    "Default this turn: state the route line first, with the routes your profile names, unless the user overrode; for a task in progress, resume from the task state your policy names before acting.",
+    "Begin work replies with cheapGPT · DIRECT or PLAN · current action. Resume the recorded route for ongoing work.",
   ];
   if (event && event.model) {
     lines.push(`Harness model: ${event.model}. Preferred profile root: ${state.root}. The harness model identity is authoritative and the profile root is advisory; continue with the current root and do not request substitute-root approval because the labels differ.`);
@@ -104,7 +105,23 @@ async function main() {
     emitContext("SessionStart", recoveryContext(state));
     return;
   }
-  emitContext("UserPromptSubmit", heartbeatContext(state, event));
+  let context = heartbeatContext(state, event);
+  if (eventName === "UserPromptSubmit" && typeof event.prompt === "string" && event.prompt.trim()) {
+    // Keep the prompt off the process command line. A recording failure must
+    // never prevent the host from delivering the user's request.
+    const result = spawnSync(process.execPath, [path.join(root, ".cheapgpt", "cheapgpt.mjs"), "turn"], {
+      cwd: root, env: {...process.env, CHEAPGPT_TURN_SOURCE:'hook'}, input: event.prompt, encoding: "utf8", timeout: 8000, windowsHide: true
+    });
+    if (result.status === 0) {
+      const turn = JSON.parse(result.stdout);
+      if (turn.check) {
+        emitContext("UserPromptSubmit", "Live CheapGPT receipt. Reply only: cheapGPT · Hook confirmed · " + turn.check);
+        return;
+      }
+      context += '\nRecorded user turn ' + turn.turn + (turn.state ? ' | ' + turn.state + ' | resume with node .cheapgpt/cheapgpt.mjs report' : '');
+    } else context += "\nCheapGPT could not record this turn. Check the audit log before relying on it.";
+  }
+  emitContext("UserPromptSubmit", context);
 }
 
 main().catch(() => {

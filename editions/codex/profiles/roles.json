@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "package": "cheapGPT",
-  "version": "1.10.4",
+  "version": "1.11.0",
   "edition": "codex",
   "harness": "codex",
   "profiles": {
@@ -16,61 +16,61 @@
         "role": "Dynamic builder",
         "model": "gpt-6.1-terra",
         "effort": "medium",
-        "runAs": "persistent child, inherits the conversation",
+        "runAs": "assigned worker",
         "builder": "dynamic"
       },
       {
         "role": "Mechanical builder",
         "model": "gpt-6-luna",
         "effort": "max",
-        "runAs": "persistent child, inherits the conversation",
+        "runAs": "assigned worker",
         "builder": "mechanical"
       },
       {
         "role": "Reviewer",
-        "model": "gpt-6.1-sol",
+        "model": "gpt-6.1-terra",
         "effort": "medium",
-        "runAs": "fresh child per review"
+        "runAs": "fresh independent child per review"
       },
       {
-        "role": "Planner and loop-breaker",
+        "role": "Planner",
         "model": "gpt-6.1-sol",
         "effort": "xhigh",
-        "runAs": "planner: persistent child, inherits the conversation; loop-breaker: fresh child per full step back or re-plan"
+        "runAs": "task planner"
       }
     ],
     "cheap-100": [
       {
         "role": "Root",
         "model": "gpt-6.1-sol",
-        "effort": "xhigh",
+        "effort": "medium",
         "runAs": "this session"
       },
       {
         "role": "Dynamic builder",
         "model": "gpt-6.1-terra",
         "effort": "max",
-        "runAs": "persistent child, inherits the conversation",
+        "runAs": "assigned worker",
         "builder": "dynamic"
       },
       {
         "role": "Mechanical builder",
         "model": "gpt-6-luna",
         "effort": "max",
-        "runAs": "persistent child, inherits the conversation",
+        "runAs": "assigned worker",
         "builder": "mechanical"
       },
       {
         "role": "Reviewer",
-        "model": "gpt-6.1-sol",
-        "effort": "xhigh",
-        "runAs": "fresh child per review"
+        "model": "gpt-6.1-terra",
+        "effort": "medium",
+        "runAs": "fresh independent child per review"
       },
       {
-        "role": "Planner and loop-breaker",
+        "role": "Planner",
         "model": "gpt-6-astra",
         "effort": "xhigh",
-        "runAs": "planner: persistent child, inherits the conversation; loop-breaker: fresh child per full step back or re-plan"
+        "runAs": "task planner"
       }
     ]
   }

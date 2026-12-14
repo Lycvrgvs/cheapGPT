@@ -26,8 +26,8 @@ const INSTALL = path.join(ROOT, "install.mjs");
 const HOOK = path.join(ROOT, "editions", "claude", "hooks", "cheapgpt-turn.mjs");
 // The claude and exp editions share the Claude Code installer and hook; each has its own profiles.
 const EDITIONS = [
-  { id: "claude", unique: { cheap: ["Opus 5.5 at medium effort", ["Opus 5.5 at high effort"]], "cheap-100": ["Opus 5.5 at high effort", ["Opus 5.5 at medium effort"]] }, cheap100: /Opus 5\.5 at high effort/ },
-  { id: "exp", unique: { cheap: ["gpt-6.1-terra, medium", ["gpt-6.1-terra, max"]], "cheap-100": ["gpt-6.1-terra, max", ["gpt-6.1-terra, medium"]] }, cheap100: /gpt-6\.1-terra, max/ },
+  { id: "claude", unique: { cheap: ["Dynamic builder | Sonnet 5.5, medium", ["Dynamic builder | Sonnet 5.5, xhigh"]], "cheap-100": ["Dynamic builder | Sonnet 5.5, xhigh", ["Dynamic builder | Sonnet 5.5, medium"]] }, cheap100: /Planner \| Fable 5\.1, xhigh/ },
+  { id: "exp", unique: { cheap: ["Dynamic builder | gpt-6.1-terra, medium", ["Dynamic builder | gpt-6.1-terra, max"]], "cheap-100": ["Dynamic builder | gpt-6.1-terra, max", ["Dynamic builder | gpt-6.1-terra, medium"]] }, cheap100: /Planner \| Fable 5\.1, xhigh/ },
 ];
 
 async function tempDir() {
@@ -61,7 +61,7 @@ test("empty repository install creates AGENTS.md, one block, state, and doctor p
     const profile = await loadProfile("cheap", DATA);
     const inner = extractProfileFromBlock(agents, "cheap");
     assert.equal(inner, profile.body.trim());
-    assert.match(agents, /Opus 5\.5 at medium effort/);
+    assert.match(agents, /Root \| Sonnet 5\.5, medium/);
     assert.doesNotMatch(agents, /sol-6-high/);
     assert.doesNotMatch(agents, /sol-6-xhigh/);
     assert.doesNotMatch(agents, /sol-6-max/);
@@ -87,7 +87,7 @@ test("existing AGENTS.md user instructions survive installation", async () => {
     await cli(dir, ["install", "--profile", "cheap"]);
     const agents = await readFile(path.join(dir, "CLAUDE.md"), "utf8");
     assert.match(agents, /Run npm test before completion\./);
-    assert.match(agents, /Opus 5\.5 at medium effort/);
+    assert.match(agents, /Root \| Sonnet 5\.5, medium/);
     assert.ok(agents.startsWith("# Repository Rules"));
     const markers = countMarkers(agents);
     assert.equal(markers.start, 1);
@@ -113,7 +113,7 @@ test("install is idempotent and never duplicates the managed block", async () =>
   }
 });
 
-test("each profile installs only that profile's unique root text", async () => {
+test("each profile installs only that profile's unique profile text", async () => {
   const cases = [
     ["cheap", ...E.unique.cheap],
     ["cheap-100", ...E.unique["cheap-100"]],
@@ -144,7 +144,7 @@ test("update replaces only CheapGPT-owned content and can switch profiles", asyn
     const agents = await readFile(path.join(dir, "CLAUDE.md"), "utf8");
     assert.match(agents, /Keep me\./);
     assert.match(agents, E.cheap100);
-    assert.match(agents, /mechanical builder/);
+    assert.match(agents, /Mechanical builder/);
     assert.doesNotMatch(agents, /roughly 5000 tokens/);
     assert.equal(countMarkers(agents).start, 1);
     const state = JSON.parse(await readFile(path.join(dir, ".cheapgpt", "state.json"), "utf8"));
@@ -160,14 +160,14 @@ test("modified managed block fails doctor and update unless --force", async () =
     await cli(dir, ["install", "--profile", "cheap"]);
     const agentsPath = path.join(dir, "CLAUDE.md");
     const agents = await readFile(agentsPath, "utf8");
-    await writeFile(agentsPath, agents.replace("## NOISE_VETO", "## TAMPERED_VETO"));
+    await writeFile(agentsPath, agents.replace("## Launch", "## TAMPERED_VETO"));
     const doctor = await cli(dir, ["doctor"]);
     assert.equal(doctor.ok, false);
     await assert.rejects(() => cli(dir, ["update"]), /modified by hand/);
     const forced = await cli(dir, ["update", "--force"]);
     assert.equal(forced.ok, true);
     const restored = await readFile(agentsPath, "utf8");
-    assert.match(restored, /## NOISE_VETO/);
+    assert.match(restored, /## Launch/);
     assert.doesNotMatch(restored, /TAMPERED/);
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -348,8 +348,8 @@ test("heartbeat hook uses nested Claude Code contract and includes prompt_id", a
     assert.equal(typeof ctx, "string");
     assert.match(ctx, /CheapGPT heartbeat: the CheapGPT hook ran for prompt_id=turn-abc-123/);
     assert.match(ctx, /Active profile=cheap/);
-    assert.match(ctx, /preferred root=opus-5\.5-medium/);
-    assert.match(ctx, /CHEAPGPT cheap\./);
+    assert.match(ctx, /preferred root=sonnet-5\.5-medium/);
+    assert.match(ctx, /cheapGPT cheap\./);
     assert.doesNotMatch(ctx, /PLANNING MODE:/);
     assert.doesNotMatch(ctx, /IMPLEMENTATION MODE:/);
     assert.ok(ctx.length < 6000);
@@ -383,7 +383,7 @@ test("compact recovery emits a short reminder and relies on CLAUDE.md reload", a
     assert.match(ctx, /CheapGPT recovery: SessionStart source=compact/);
     assert.ok(!ctx.includes(block.trim()));
     assert.ok(ctx.length <= 10000);
-    assert.match(ctx, /CHEAPGPT cheap\./);
+    assert.match(ctx, /cheapGPT cheap\./);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -414,7 +414,11 @@ test("mergeCheapgptHooks refuses malformed hooks.json", () => {
 test("claude profiles keep their structure and use only Claude Code mechanics", async () => {
   for (const id of ["cheap", "cheap-100"]) {
     const text = await readFile(path.join(DATA, "profiles", `${id}.md`), "utf8");
-    for (const need of [/## FLOW/, /END_FLOW/, /## MECHANICS/, /END_MECHANICS/, /## LAWS/, /## NOISE_VETO/, /## SIGNALS/, /\.cheapgpt\/cheapgpt\.mjs/, /### CARDS/, /native `Agent` tool/]) assert.match(text, need);
+    for (const need of [/## Launch/, /## Standalone/, /\.cheapgpt\/cheapgpt\.mjs/, /init DIRECT/, /init PLAN/,
+      /LOOP and ACCEPT/, /DETERMINISTIC/, /HYBRID/, /JUDGMENT/, /Builders implement every change and repair/,
+      /native `Agent`/, /SendMessage/, /Reviewer \| Sonnet 5\.5, medium/]) assert.match(text, need);
+    assert.doesNotMatch(text, /\bADOPT\b|loop-breaker|\| Breaker \|/i);
+    assert.ok(text.includes(id === "cheap" ? "Planner | Opus 5.5, xhigh" : "Planner | Fable 5.1, xhigh"));
     for (const bad of [/spawn_agent/, /fork_turns/, /wait_agent/, /gpt-6\.1-sol/, /Astra/, /AGENTS\.md/]) assert.doesNotMatch(text, bad);
   }
 });
@@ -423,7 +427,8 @@ test("catalog carries one turn reminder per profile and no full modes", async ()
   const catalog = JSON.parse(await readFile(path.join(DATA, "profiles", "catalog.json"), "utf8"));
   for (const id of ["cheap", "cheap-100"]) {
     const meta = catalog.profiles[id];
-    assert.match(meta.planningMode, /^CHEAPGPT /);
+    assert.ok(meta.planningMode.startsWith(`cheapGPT ${id}.`));
+    assert.match(meta.planningMode, /DIRECT briefs dynamic.*PLAN uses the strong planner.*independent review.*Only the user accepts/);
     assert.equal(meta.implementationMode, "");
     assert.doesNotMatch(meta.planningMode, /PLANNING MODE:/);
     assert.doesNotMatch(meta.planningMode, /IMPLEMENTATION MODE:/);

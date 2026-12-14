@@ -13,7 +13,7 @@ const project = () => fs.mkdtempSync(path.join(os.tmpdir(), "cg-ed-"));
 const state = (dir) => JSON.parse(fs.readFileSync(path.join(dir, ".cheapgpt", "state.json"), "utf8"));
 
 test("each edition installs its own instruction file and profile; update and doctor keep the installed edition", () => {
-  const cases = { codex: ["AGENTS.md", /gpt-6\.1-sol/, false], claude: ["CLAUDE.md", /Sonnet 5\.5/, false], exp: ["CLAUDE.md", /codex exec resume/, true] };
+  const cases = { codex: ["AGENTS.md", /Root \| gpt-6\.1-sol, medium/, false], claude: ["CLAUDE.md", /Mechanical builder \| Haiku 5\.5, xhigh/, false], exp: ["CLAUDE.md", /codex exec resume/, true] };
   for (const [edition, [file, marker, codexPermission]] of Object.entries(cases)) {
     const dir = project();
     try {

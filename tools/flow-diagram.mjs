@@ -14,15 +14,11 @@ const START = '<!-- flow:start (generated from flow.json by tools/flow-diagram.m
 
 function diagram(flow) {
   const lines = ['```mermaid', 'flowchart LR'];
-  for (const [k, v] of Object.entries(flow.states)) for (const t of v.next) lines.push(`  ${k} --> ${t}`);
-  lines.push('  subgraph ladder [loop levels]', '    direction LR');
-  const edges = {}, nth = (n) => (n === 1 ? '' : n === 2 ? '2nd ' : n === 3 ? '3rd ' : `${n}th `);
-  for (const from of flow.levels) for (const o of ['ADVANCED', 'STALLED', 'REGRESSION']) {
-    const [n, to] = flow.ladder[from][o]; if (to === from) continue;
-    (edges[`${from}|${to}`] ||= []).push(nth(n) + o);
+  for (const [route, state] of Object.entries(flow.start)) lines.push(`  ROOT -->|${route}| ${state}`);
+  for (const [from, targets] of Object.entries(flow.states)) {
+    for (const to of targets) lines.push(`  ${from} --> ${to}`);
   }
-  for (const [k, labels] of Object.entries(edges)) { const [from, to] = k.split('|'); lines.push(`    ${from} -->|${labels.join(', ')}| ${to}`); }
-  lines.push(`    full -->|PASS| ${flow.ladder.pass}`, `    replan -->|PASS| ${flow.ladder.pass}`, '  end', '```');
+  lines.push('```');
   return lines.join('\n');
 }
 
