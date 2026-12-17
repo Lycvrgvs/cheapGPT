@@ -408,7 +408,7 @@ test("mergeCheapgptHooks refuses malformed hooks.json", () => {
 
 test("profiles keep their required structure and no blocking root-identity gate", async () => {
   for (const id of ["ultracheap", "cheap", "cheap-100"]) {
-    const text = await readFile(path.join(DATA, "profiles", `${id}.md`), "utf8");
+    const text = (await readFile(path.join(DATA, "profiles", `${id}.md`), "utf8")).replace(/\r\n/g, "\n"); // CRLF checkouts too
     for (const need of [/## Launch/, /## Standalone/, /\.cheapgpt\/cheapgpt\.mjs/, /init DIRECT/, /init PLAN/,
       /LOOP and ACCEPT/, /DETERMINISTIC/, /HYBRID/, /JUDGMENT/, /Builders implement every change and repair/,
       /native `spawn_agent`/, /fork_turns: "none"/, /Mechanical builder \| gpt-6-luna, max/, /Reviewer \| gpt-6\.1-terra, medium/]) assert.match(text, need);
@@ -648,8 +648,10 @@ test("doctor warns when AGENTS.md exceeds Codex's read limit, and not after --ag
 
 test("profiles/roles.json matches the profiles and marks one dynamic and one mechanical builder", async () => {
   const { rolesText, buildRoles } = await import("../tools/roles.mjs");
+  const { rolesCurrent } = await import("../tools/roles.mjs");
   const published = await readFile(path.join(DATA, "profiles", "roles.json"), "utf8");
-  assert.equal(published, rolesText(DATA));
+  assert.ok(rolesCurrent(published, DATA), "roles.json is out of date; run node tools/roles.mjs");
+  assert.equal(rolesText(DATA).includes("\r"), false);
   const roles = buildRoles(DATA);
   assert.deepEqual(Object.keys(roles.profiles), ["cheap", "cheap-100"]);
   for (const id of ["cheap", "cheap-100"]) {

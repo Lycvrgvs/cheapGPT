@@ -2,6 +2,8 @@
 import fs from 'node:fs';
 import { createHash, randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
+import os from 'node:os';
+import path from 'node:path';
 
 const read = file => fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
 const flow = JSON.parse(read(new URL('./flow.json', import.meta.url)));
@@ -86,6 +88,190 @@ function identity(id) {
   check(nonempty(id) && id === id.trim(), 'Actor ID required');
   return id.toLowerCase();
 }
+// Issue reports, only after the problem is resolved (task DONE or STOPPED). draft distills the local record; preview
+// stores the exact bytes with their sha256 after a redaction scan; consent or decline quotes the owner's new turn and
+// binds to that sha256; submit sends those bytes once to the sink configured in .cheapgpt/report-sink.json. Without
+// that file nothing leaves the project: the owner files the approved report themselves.
+const ISSUE_DIR = 'cheapgpt/issue', SINK = '.cheapgpt/report-sink.json';
+const digest = text => createHash('sha256').update(text, 'utf8').digest('hex');
+const LEAKS = [
+  ['absolute path', /(?:\b[A-Za-z]:[\\/](?:Users|home|Documents)|\/(?:Users|home)\/)[^\s'"`)]+/g],
+  ['email address', /\b[\w.+-]+@[\w-]+\.[\w.-]+\b/g],
+  ['credential', /\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[A-Za-z0-9_-]{16,}|AKIA[0-9A-Z]{16}|xox[abp]-[\w-]{10,})\b|-----BEGIN [A-Z ]*PRIVATE KEY-----/g],
+  ['secret assignment', /\b(?:password|passwd|secret|token|api[_-]?key)\s*[:=]\s*\S{6,}/gi],
+];
+// Beyond what the sink checks: this machine's project, home and temp folders in native, slash and MSYS (/c/...) form,
+// and other absolute system paths.
+const localRoots = () => [...new Set([process.cwd(), os.homedir(), os.tmpdir()].filter(p => p && p.length > 3)
+  .flatMap(p => { const slash = p.replaceAll('\\', '/'); return [p, slash, slash.replace(/^([A-Za-z]):/, (_, d) => '/' + d.toLowerCase())]; }))].sort((x, y) => y.length - x.length);
+const SYSTEM_PATH = /(?<![\w.~-])\/(?:tmp|var|private|opt|mnt|srv|root|[a-z])\/[^\s'"`)]+/g;
+function leaks(text) {
+  const found = [];
+  for (const [kind, re] of LEAKS) for (const m of text.matchAll(re)) found.push({kind, at: m.index, sample: m[0].slice(0, 6) + '…'});
+  for (const root of localRoots()) { const at = text.indexOf(root); if (at >= 0) found.push({kind: 'local path', at, sample: root.slice(0, 6) + '…'}); }
+  for (const m of text.matchAll(SYSTEM_PATH)) found.push({kind: 'local path', at: m.index, sample: m[0].slice(0, 6) + '…'});
+  return found;
+}
+function redact(text, max = 240) {
+  let out = String(text ?? '');
+  for (const root of localRoots()) out = out.split(root).join('<project>');
+  for (const [kind, re] of LEAKS) out = out.replace(re, '<' + kind + '>');
+  out = out.replace(SYSTEM_PATH, '<path>');
+  out = out.replace(/\s+/g, ' ').trim();
+  return out.length > max ? out.slice(0, max) + '…' : out;
+}
+function insideProject(rel) {
+  const full = path.resolve(rel), root = path.resolve('.');
+  check(full.startsWith(root + path.sep), SINK + ' may only name paths inside the project: ' + rel);
+  return full;
+}
+function sinkConfig() {
+  if (!fs.existsSync(SINK)) return null;
+  let cfg;
+  try { cfg = JSON.parse(read(SINK)); } catch (err) { throw Error(SINK + ' is not valid JSON: ' + err.message); }
+  const argv = x => Array.isArray(x) && x.length > 0 && x.every(nonempty);
+  check(argv(cfg?.command), SINK + ': command must be a nonempty argument array; the report goes to its stdin');
+  check(cfg.preview === undefined || argv(cfg.preview), SINK + ': preview must be an argument array');
+  const i = cfg.command.indexOf('--consent');
+  const consent = cfg.consent ?? (i >= 0 ? cfg.command[i + 1] : null);
+  if (consent) insideProject(consent);
+  return {command: cfg.command, preview: cfg.preview ?? null, consent};
+}
+function taskEvents() {
+  return fs.existsSync(log) ? read(log).split('\n').filter(Boolean).map(line => JSON.parse(line)).filter(e => e.task === s.task) : [];
+}
+const firstLine = text => redact(String(text ?? '').split('\n').map(x => x.trim()).find(Boolean) ?? '', 200);
+const shown = argv => redact((argv || []).map(a => /[\\/]/.test(a) && path.isAbsolute(a) ? path.basename(a) : a).join(' '), 160);
+function draftIssue() {
+  const events = taskEvents().filter(e => !e.refusal || e.command !== 'issue');
+  const failed = [], attempts = [], user = [], fixes = [];
+  let decided = false; // owner turns after the decision (asking for this report, consenting) are not part of the problem
+  for (const e of events) {
+    if (e.command === 'turn' && e.actor === 'user' && !decided && e.prompt !== s.acceptance) user.push('- turn: "' + redact(e.prompt, 200) + '"');
+    if (['DONE', 'STOPPED'].includes(e.after) && !e.refusal) decided = true;
+    if (e.refusal) attempts.push('- the engine refused `' + e.command + '`: ' + redact(e.refusal, 200));
+    else if (e.run && (e.run.exit !== 0 || e.run.error || !e.run.ready))
+      failed.push('- outcome ' + e.args[0] + ', attempt ' + e.run.attempt + ': `' + shown(e.run.command) + '` ' +
+        (e.run.error ? 'failed to run: ' + redact(e.run.error, 160) : e.run.exit !== 0 ? 'exited ' + e.run.exit + ': ' + firstLine(e.run.stderr || e.run.stdout) :
+          e.run.after !== e.run.revision ? 'changed the candidate while it ran' : 'produced no output'));
+    if (e.command === 'review' && Array.isArray(e.verdicts)) for (const v of e.verdicts)
+      if (v.status === 'NOT_MET') failed.push('- reviewer ' + e.actor + ' found ' + v.id + ' NOT_MET: ' + redact(v.reason, 200));
+    if (e.command === 'build' && !e.refusal) attempts.push('- attempt ' + e.attempt + ', ' + e.requestedRole + ' builder ' + e.actor + ': ' + redact(e.evidence, 200));
+    if (['correct', 'replan'].includes(e.command) && !e.refusal) attempts.push('- ' + e.command + ' by the root: ' + redact(e.args.join(' '), 200));
+  }
+  if (!failed.length && !events.some(e => ['correct', 'replan'].includes(e.command) && !e.refusal)) return null;
+  for (const item of outcomes()) {
+    const run = s.runs[item.id];
+    if (item.status === 'MET') fixes.push('- ' + item.id + ' (' + item.kind + ') MET' + (run?.command ? ' by `' + shown(run.command) + '` exit ' + run.exit : '') +
+      (run?.verdict ? '; reviewer: ' + redact(run.verdict.reason, 160) : '') + '. Proof: ' + redact(item.proof, 160));
+    else fixes.push('- ' + item.id + ' still ' + item.status + ': ' + redact(item.proof, 160));
+  }
+  return ['# TODO: one line naming the observable problem', '',
+    'From a cheapGPT ' + flow.version + ' task record (' + s.route + ' route, ended ' + s.state + (s.state === 'STOPPED' ? ': ' + redact(s.stop, 160) : ', accepted by the owner') + ').', '',
+    '## Goal', redact(s.spec?.goal || s.request, 400), '',
+    '## Observable failure', ...failed, '',
+    '## Earliest supported cause', 'TODO: the earliest cause the evidence above supports, or "unknown".', '',
+    '## Attempts', ...(attempts.length ? attempts : ['- none recorded']), '',
+    '## Successful change and proof', 'TODO: the change that resolved it, in one or two sentences.', ...fixes, '',
+    '## Who did what',
+    'Owner: ' + (user.length ? 'turns during the task, summarize what the owner discovered or corrected:' : 'no turns between the request and the decision.'), ...user,
+    'Agent: the builds, checks and corrections above, by the root and its workers.', ''].join('\n');
+}
+function reportText(source) {
+  if (!source) return fs.readFileSync(ISSUE_DIR + '/draft.md', 'utf8');
+  if (source === '-') return fs.readFileSync(0, 'utf8');
+  check(source.startsWith('@'), 'issue preview [@file|-]');
+  return fs.readFileSync(source.slice(1), 'utf8');
+}
+function ownerReply(sub) {
+  check(s.issue?.status === 'previewed', 'Preview the report first: issue preview, then ask the owner once');
+  check(s.turn > s.issue.previewTurn, 'Show the preview and quote the owner\'s new turn exactly');
+  check(words(1) === s.prompt, 'Quote the owner\'s new turn exactly. Recorded turn: ' + JSON.stringify(s.prompt));
+  const text = fs.readFileSync(s.issue.file, 'utf8');
+  check(digest(text) === s.issue.sha256, 'The previewed report changed after the preview. Preview again and ask again');
+  return {approved: sub === 'consent', by: 'owner', sha256: s.issue.sha256, at: event.time, reply: s.prompt, turn: s.turn, task: s.task};
+}
+function issue() {
+  check(['DONE', 'STOPPED'].includes(s.state), 'Report a problem only after it is resolved: accept or stop the task first');
+  event.actor = 'root';
+  event.requestedRole = 'root';
+  if (a === 'draft') {
+    const text = draftIssue();
+    if (!text) return {substantiated: false, state: s.state, slug: s.slug,
+      message: 'Nothing substantiated to report: this task record has no failed check, NOT_MET verdict, refusal, correction or replan. Tell the owner so instead of writing a report.'};
+    fs.mkdirSync(ISSUE_DIR, {recursive: true});
+    fs.writeFileSync(ISSUE_DIR + '/draft.md', text);
+    return {substantiated: true, draft: ISSUE_DIR + '/draft.md', report: text,
+      next: 'Replace each TODO: from the evidence (write unknown when the record does not support a cause). Keep it short: no absolute paths, emails, credentials, raw logs or transcripts. Then issue preview.'};
+  }
+  if (a === 'preview') {
+    const text = reportText(b);
+    check(nonempty(text), 'Empty report');
+    check(!/\bTODO:/.test(text), 'Replace every TODO: with what the record supports, or unknown, before the preview');
+    const sha = digest(text), found = leaks(text), cfg = sinkConfig();
+    if (cfg?.preview) {
+      const r = spawnSync(cfg.preview[0], cfg.preview.slice(1), {input: text, encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024});
+      event.sinkPreview = {command: cfg.preview, exit: r.status, stdout: r.stdout, stderr: r.stderr, error: r.error?.message};
+      check(!r.error && r.status === 0, 'The sink preview failed: ' + (r.error?.message || r.stderr || r.status));
+      let seen;
+      try { seen = JSON.parse(r.stdout); } catch { throw Error('The sink preview did not print JSON'); }
+      check(seen.sha256 === sha, 'The sink preview hashed different bytes (' + seen.sha256 + ' != ' + sha + ')');
+      for (const leak of seen.leaks || []) found.push({...leak, by: 'sink'});
+    }
+    if (found.length) {
+      process.exitCode = 1;
+      return {sha256: sha, leaks: found, consentable: false,
+        next: 'Redact these details (project-relative paths, no emails, credentials, raw logs or transcripts) and preview again. Do not ask for consent on this text.'};
+    }
+    fs.mkdirSync(ISSUE_DIR, {recursive: true});
+    const file = ISSUE_DIR + '/' + sha + '.md';
+    fs.writeFileSync(file, text);
+    s.issue = {status: 'previewed', sha256: sha, bytes: Buffer.byteLength(text), file, previewTurn: s.turn, previewedAt: event.time};
+    return {sha256: sha, bytes: s.issue.bytes, report: text, leaks: [],
+      sink: cfg ? 'configured in ' + SINK + ': ' + cfg.command.join(' ') : 'none: nothing is sent; after consent the owner files this report themselves',
+      next: 'Show the owner this exact report and its sha256 and ask once whether to send it. On their reply use issue consent "exact reply" or issue decline "exact reply". Never submit without consent.'};
+  }
+  if (a === 'consent') {
+    const record = ownerReply('consent'), cfg = sinkConfig(), files = [ISSUE_DIR + '/consent-' + record.sha256 + '.json'];
+    if (cfg?.consent) files.push(cfg.consent);
+    for (const target of files) {
+      fs.mkdirSync(path.dirname(path.resolve(target)), {recursive: true});
+      fs.writeFileSync(target, JSON.stringify(record, null, 1) + '\n');
+    }
+    s.issue = {...s.issue, status: 'consented', consent: record, consentFiles: files};
+    return {consented: record.sha256, files, next: cfg ? 'issue submit sends exactly the previewed bytes once' : 'No sink is configured: give the owner ' + s.issue.file + ' to file themselves'};
+  }
+  if (a === 'decline') {
+    const record = ownerReply('decline');
+    s.issue = {...s.issue, status: 'declined', decision: record};
+    return {declined: record.sha256, sent: false, next: 'Nothing was sent and no consent was recorded. Do not ask again unless the owner asks.'};
+  }
+  check(a === 'submit', 'issue draft | preview [@file|-] | consent "exact reply" | decline "exact reply" | submit');
+  check(s.issue?.status === 'consented', s.issue?.status === 'submitted' ? 'Already submitted; one consent sends once' :
+    'Submit needs the owner\'s consent to the previewed report: issue preview, ask, then issue consent');
+  const cfg = sinkConfig();
+  check(cfg, 'No report sink is configured (' + SINK + '). cheapGPT never contacts a tracker by itself: give the owner ' + s.issue.file + ' to file themselves.');
+  const text = fs.readFileSync(s.issue.file, 'utf8'), sha = digest(text);
+  check(sha === s.issue.sha256 && s.issue.consent?.sha256 === sha, 'The report changed after consent. Preview again and ask again');
+  check(!leaks(text).length, 'The report holds private details. Redact, preview again and ask again');
+  if (cfg.consent) {
+    let given = null;
+    try { given = JSON.parse(read(cfg.consent)); } catch {}
+    check(given?.sha256 === sha && given.approved === true, 'The consent record at ' + cfg.consent + ' does not cover this report. Ask again');
+  }
+  const r = spawnSync(cfg.command[0], cfg.command.slice(1), {input: text, encoding: 'utf8', timeout: 60000, maxBuffer: 1024 * 1024});
+  const sink = {command: cfg.command, exit: r.status, stdout: r.stdout, stderr: r.stderr, error: r.error?.message, sha256: sha};
+  event.sink = sink;
+  if (!r.error && r.status === 0) {
+    s.issue = {...s.issue, status: 'submitted', submittedAt: event.time, sink};
+    return {submitted: sha, sink: sink.stdout.trim()};
+  }
+  s.issue = {...s.issue, status: 'refused', refusedAt: event.time, sink};
+  process.exitCode = 1;
+  return {refused: true, sha256: sha, sink: (sink.stdout || sink.stderr || sink.error || '').trim(),
+    next: 'The sink refused the report. Redact what it names, issue preview again and ask the owner again. The earlier consent covers only the earlier bytes.'};
+}
+
 function execute() {
   if (cmd === 'turn') {
     const text = args.length ? words() : fs.readFileSync(0,'utf8');
@@ -117,6 +303,7 @@ function execute() {
     event.flow = flow;
     return;
   }
+  if (cmd === 'issue') return issue();
   check(s.state && flow.states[s.state]?.length, 'No active task');
   if (cmd === 'stop') { s.stop = words(); transition('STOPPED'); return; }
   if (cmd === 'note') { s.note = words(); return; }
@@ -292,7 +479,10 @@ try {
       plan:"plan '@cheapgpt/plan.json' ACTOR. Brief fields plus approach, optional suggestions string array, settled (required string array on each outcome). Dynamic and/or mechanical.",
       loop:['packet ROLE','build ROLE ACTOR evidence','run ID -- executable args','review-request [--diagnostic]','review ACTOR TOKEN "@cheapgpt/verdicts.json"','verify'],
       recovery:['report','audit','note reason','correct reason','replan reason','stop reason'],
-      records:['hook-check --after ISO_TIMESTAMP','hook-check CODE','turn [exact text or stdin]','usage ROLE "@cheapgpt/usage.json"','accept "exact new user reply"']});
+      records:['hook-check --after ISO_TIMESTAMP','hook-check CODE','turn [exact text or stdin]','usage ROLE "@cheapgpt/usage.json"','accept "exact new user reply"'],
+      issue:{when:'only after the task is DONE or STOPPED, when the owner asks to report a problem met',
+        steps:['issue draft','issue preview [@file|-]','issue consent "exact owner reply" | issue decline "exact owner reply"','issue submit'],
+        sink:'.cheapgpt/report-sink.json {"command":[argv; reads the report on stdin],"preview":[optional argv],"consent":"optional path for the consent record"}; without it nothing is sent'}});
     process.exit(0);
   }
   if (cmd === 'doctor') {
@@ -336,6 +526,7 @@ try {
     const attempts=calls.map(e=>({role:e.requestedRole,actor:e.actor,time:e.time}));
     output({...status(),lastHook:s.lastHook??null,recordedWork:attempts,usageUnknown,
       costBasis:'Reported amounts only. Missing usage is unknown.',
+      issue:s.issue ? {status:s.issue.status,sha256:s.issue.sha256,file:s.issue.file} : null,
       outstanding:outcomes().filter(i=>i.status!=='MET').map(i=>({id:i.id,proof:i.proof,
         reason:s.runs[i.id]?.revision!==rev?'No current run':s.runs[i.id].verdict?.reason || s.runs[i.id].error || (s.runs[i.id].ready?'Needs review':'Check failed or produced no evidence')}))});
   } else if (cmd === 'audit') {

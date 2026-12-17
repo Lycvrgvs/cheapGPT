@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "packageVersion": "1.11.0",
+  "packageVersion": "1.11.1",
   "profiles": {
     "ultracheap": {
       "id": "ultracheap",
@@ -38,5 +38,6 @@
       "planningMode": "cheapGPT cheap-100. Recover the profile and status after context loss. DIRECT briefs dynamic. PLAN uses the strong planner. Builders implement and repair. Verify integrated assertions and obtain independent review for outstanding judgments. Record evidence and usage. Only the user accepts.",
       "implementationMode": ""
     }
-  }
+  },
+  "edition": "codex"
 }

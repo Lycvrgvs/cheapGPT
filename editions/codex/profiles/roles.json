@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "package": "cheapGPT",
-  "version": "1.11.0",
+  "version": "1.11.1",
   "edition": "codex",
   "harness": "codex",
   "profiles": {

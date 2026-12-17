@@ -5,17 +5,22 @@
 //
 //   node tools/roles.mjs           write every edition's roles.json
 //   node tools/roles.mjs --check   exit 1 if any is out of date
+//
+// Line endings never matter: a checkout with CRLF (core.autocrlf) parses the same tables, roles.json is always
+// written with LF, and --check compares the JSON with line endings normalized.
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-export const EDITIONS = ["codex", "claude", "exp"];
+export const EDITIONS = ["codex", "claude", "fusion"];
 const PROFILES = ["cheap", "cheap-100"];
-const EDITION = { codex: "codex", "claude-exp": "exp", claude: "claude" };
+const EDITION = { codex: "codex", "claude-fusion": "fusion", "claude-exp": "fusion", claude: "claude" };
+
+export const lf = (text) => String(text).replace(/\r\n?/g, "\n");
 
 export function parseRoles(profileText) {
-  const lines = profileText.split("\n");
+  const lines = lf(profileText).split("\n");
   const start = lines.findIndex((line) => line.startsWith("| Role | Model | Run as |"));
   if (start < 0) throw new Error("no roles table");
   const rows = [];
@@ -53,16 +58,21 @@ export function rolesText(root) {
   return JSON.stringify(buildRoles(root), null, 2) + "\n";
 }
 
+// True when the published file holds exactly the generated table, whatever its line endings.
+export function rolesCurrent(published, root) {
+  return lf(published) === rolesText(root);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   let stale = 0;
   for (const edition of EDITIONS) {
-    const rel = `editions/${edition}/profiles/roles.json`, file = path.join(ROOT, rel), text = rolesText(path.join(ROOT, "editions", edition));
+    const rel = `editions/${edition}/profiles/roles.json`, file = path.join(ROOT, rel), root = path.join(ROOT, "editions", edition);
     if (process.argv.includes("--check")) {
       let current = "";
       try { current = readFileSync(file, "utf8"); } catch {}
-      if (current !== text) { process.stderr.write(`${rel} is out of date; run node tools/roles.mjs\n`); stale += 1; }
+      if (!rolesCurrent(current, root)) { process.stderr.write(`${rel} is out of date; run node tools/roles.mjs\n`); stale += 1; }
     } else {
-      writeFileSync(file, text);
+      writeFileSync(file, rolesText(root));
       process.stdout.write(`wrote ${rel}\n`);
     }
   }

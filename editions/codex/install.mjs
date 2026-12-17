@@ -9,6 +9,7 @@ import {
   readFile,
   rename,
   rm,
+  rmdir,
   writeFile,
 } from "node:fs/promises";
 import path from "node:path";
@@ -25,7 +26,8 @@ import {
   setDocLimit,
 } from "./codex-config.mjs";
 
-export const PACKAGE_VERSION = "1.11.0";
+export const PACKAGE_VERSION = "1.11.1";
+export const lf = (text) => String(text).replace(/\r\n?/g, "\n"); // profile text is LF whatever the checkout's line endings
 export const SCHEMA_VERSION = 1;
 export const START_MARKER = "<!-- cheapgpt:managed:start -->";
 export const END_MARKER = "<!-- cheapgpt:managed:end -->";
@@ -90,7 +92,7 @@ export async function loadProfile(profileId, sourceRoot = HERE) {
     );
   }
   const filePath = path.join(sourceRoot, "profiles", meta.file);
-  const body = await readFile(filePath, "utf8");
+  const body = lf(await readFile(filePath, "utf8"));
   return {
     id: profileId,
     meta,
@@ -455,6 +457,7 @@ function buildState({
   return {
     schemaVersion: SCHEMA_VERSION,
     packageVersion: PACKAGE_VERSION,
+    edition: "codex",
     profile: profile.id,
     root: profile.meta.root,
     planner: profile.meta.planner,
@@ -575,27 +578,29 @@ export function parseArgs(argv) {
   return args;
 }
 
-export function helpText() {
-  return `CheapGPT — project-local Codex orchestration installer
+export function helpText(catalog = null, editionsHelp = "") {
+  const profiles = catalog
+    ? Object.values(catalog.profiles).map((p) => `  ${p.id.padEnd(12)} ${p.account}, ${p.difficulty}  root=${p.root} planner=${p.planner} reviewer=${p.reviewer}`).join("\n")
+    : "  cheap, cheap-100, ultracheap";
+  return `CheapGPT ${PACKAGE_VERSION} — project-local Codex orchestration installer (codex edition)
 
-CheapGPT never installs globally. It only mutates the target --project directory:
+${editionsHelp}CheapGPT never installs globally. It only mutates the target --project directory:
   AGENTS.md
   .cheapgpt/state.json
+  .cheapgpt/ (engine, flow, cards)
   .codex/hooks.json
   .codex/hooks/cheapgpt-turn.mjs
 
 Every repository needs its own install. Installing in one project does not affect others.
 
 Usage:
-  node install.mjs install --project . --profile <id>
+  node install.mjs install --project . --edition codex --profile <id>
   node install.mjs update --project . [--profile <id>]
   node install.mjs doctor --project .
   node install.mjs uninstall --project .
 
-Profiles:
-  cheap        ChatGPT Plus, medium-hard      root=sol-6.1-medium (gpt-6.1-sol medium)
-  cheap-100    ChatGPT Pro, hardest           root=sol-6.1-xhigh (gpt-6.1-sol xhigh)
-  ultracheap   ChatGPT Plus, simple (legacy)  root=luna-6-max (gpt-6-luna max)
+Profiles (codex edition; the root is a recommendation, the session you run is the root):
+${profiles}
 
 Options:
   --project <dir>     Target repository (default: cwd)
@@ -909,7 +914,7 @@ async function cmdUninstall(args) {
     await rm(paths.state, { force: true });
     if (existsSync(paths.stateDir)) {
       try {
-        await rm(paths.stateDir, { recursive: true });
+        await rmdir(paths.stateDir);
       } catch {
         /* keep dir if not empty */
       }
@@ -1028,6 +1033,7 @@ export async function doctorProject(projectRoot, sourceRoot = HERE) {
   return {
     ok: issues.length === 0,
     project: projectRoot,
+    edition: "codex",
     profile: state?.profile || null,
     hookMode: state?.hookMode || null,
     issues,
@@ -1044,7 +1050,9 @@ export async function run(argv, options = {}) {
   const args = parseArgs(argv);
   args.project = path.resolve(args.project);
   if (args.help || args.command === "help") {
-    return { ok: true, help: helpText() };
+    let catalog = null;
+    try { catalog = await loadCatalog(sourceRoot); } catch {}
+    return { ok: true, help: helpText(catalog, options.editionsHelp || "") };
   }
   const commands = {
     install: cmdInstall,
@@ -1096,6 +1104,7 @@ export async function cli(argv = process.argv, options = {}) { // the command li
     } else if (result.command === "doctor") {
       if (result.ok) process.stdout.write("CheapGPT doctor: ok\n");
       else process.stdout.write("CheapGPT doctor: FAILED\n");
+      if (result.edition) process.stdout.write(`edition: ${result.edition}\n`);
       if (result.profile) process.stdout.write(`profile: ${result.profile}\n`);
       if (result.hookMode) process.stdout.write(`hookMode: ${result.hookMode}\n`);
       for (const issue of result.issues || []) process.stdout.write(`issue: ${issue}\n`);
@@ -1105,7 +1114,7 @@ export async function cli(argv = process.argv, options = {}) { // the command li
       process.stdout.write(`CheapGPT ${result.command || "plan"} dry-run: no files written\n`);
       process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
     } else {
-      process.stdout.write(`CheapGPT ${result.command} complete (${result.profile || result.action || "ok"})\n`);
+      process.stdout.write(`CheapGPT ${result.command} complete (${result.state?.edition ? result.state.edition + " edition, " : ""}${result.profile || result.action || "ok"})\n`);
       if (installing) {
         console.log("CheapGPT doctor: " + (health.ok ? "ok" : "FAILED"));
         for (const issue of health.issues || []) console.log("issue: " + issue);

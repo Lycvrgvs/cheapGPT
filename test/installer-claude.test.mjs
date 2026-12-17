@@ -24,10 +24,10 @@ import {
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const INSTALL = path.join(ROOT, "install.mjs");
 const HOOK = path.join(ROOT, "editions", "claude", "hooks", "cheapgpt-turn.mjs");
-// The claude and exp editions share the Claude Code installer and hook; each has its own profiles.
+// The claude and fusion (formerly exp) editions share the Claude Code installer and hook; each has its own profiles.
 const EDITIONS = [
   { id: "claude", unique: { cheap: ["Dynamic builder | Sonnet 5.5, medium", ["Dynamic builder | Sonnet 5.5, xhigh"]], "cheap-100": ["Dynamic builder | Sonnet 5.5, xhigh", ["Dynamic builder | Sonnet 5.5, medium"]] }, cheap100: /Planner \| Fable 5\.1, xhigh/ },
-  { id: "exp", unique: { cheap: ["Dynamic builder | gpt-6.1-terra, medium", ["Dynamic builder | gpt-6.1-terra, max"]], "cheap-100": ["Dynamic builder | gpt-6.1-terra, max", ["Dynamic builder | gpt-6.1-terra, medium"]] }, cheap100: /Planner \| Fable 5\.1, xhigh/ },
+  { id: "fusion", unique: { cheap: ["Dynamic builder | gpt-6.1-terra, medium", ["Dynamic builder | gpt-6.1-terra, max"]], "cheap-100": ["Dynamic builder | gpt-6.1-terra, max", ["Dynamic builder | gpt-6.1-terra, medium"]] }, cheap100: /Planner \| Fable 5\.1, xhigh/ },
 ];
 
 async function tempDir() {
@@ -444,7 +444,7 @@ if (E.id === "claude") test("profiles route only Claude models", async () => {
   assert.equal(existsSync(path.join(DATA, "profiles", "ultracheap.md")), false);
 });
 
-if (E.id === "exp") test("profiles route implementers through Codex CLI", async () => {
+if (E.id === "fusion") test("profiles route implementers through Codex CLI", async () => {
   for (const id of ["cheap", "cheap-100"]) {
     const text = await readFile(path.join(DATA, "profiles", `${id}.md`), "utf8");
     for (const need of [/gpt-6\.1-terra/, /gpt-6-luna, max/, /codex exec resume/, /cheapgpt\/runs\//]) assert.match(text, need);
@@ -452,12 +452,12 @@ if (E.id === "exp") test("profiles route implementers through Codex CLI", async 
   assert.equal(existsSync(path.join(DATA, "profiles", "ultracheap.md")), false);
 });
 
-test("install adds the codex permission only on exp, and uninstall removes it", async () => {
+test("install adds the codex permission only on fusion, and uninstall removes it", async () => {
   const dir = await tempDir();
   try {
     await cli(dir, ["install", "--profile", "cheap"]);
     const s = JSON.parse(await readFile(path.join(dir, ".claude", "settings.json"), "utf8"));
-    assert.equal((s.permissions?.allow || []).includes("Bash(codex exec:*)"), E.id === "exp");
+    assert.equal((s.permissions?.allow || []).includes("Bash(codex exec:*)"), E.id === "fusion");
     await cli(dir, ["uninstall"]);
     const raw = await readFile(path.join(dir, ".claude", "settings.json"), "utf8").catch(() => "{}");
     assert.ok(!raw.includes("codex exec"));
@@ -506,8 +506,10 @@ test("settings.json merge preserves unrelated keys and hooks", async () => {
 
 test("profiles/roles.json matches the profiles and marks one dynamic and one mechanical builder", async () => {
   const { rolesText, buildRoles } = await import("../tools/roles.mjs");
+  const { rolesCurrent } = await import("../tools/roles.mjs");
   const published = await readFile(path.join(DATA, "profiles", "roles.json"), "utf8");
-  assert.equal(published, rolesText(DATA));
+  assert.ok(rolesCurrent(published, DATA), "roles.json is out of date; run node tools/roles.mjs");
+  assert.equal(rolesText(DATA).includes("\r"), false);
   const roles = buildRoles(DATA);
   assert.deepEqual(Object.keys(roles.profiles), ["cheap", "cheap-100"]);
   for (const id of ["cheap", "cheap-100"]) {

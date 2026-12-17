@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
-  "packageVersion": "1.11.0",
+  "packageVersion": "1.11.1",
   "profiles": {
     "cheap": {
       "id": "cheap",
       "file": "cheap.md",
-      "title": "Cheap (exp)",
+      "title": "Cheap (fusion)",
       "account": "Claude Max + ChatGPT",
       "difficulty": "medium-hard tasks",
       "root": "sonnet-5.5-medium",
@@ -17,7 +17,7 @@
     "cheap-100": {
       "id": "cheap-100",
       "file": "cheap-100.md",
-      "title": "Cheap 100 (exp)",
+      "title": "Cheap 100 (fusion)",
       "account": "Claude Max + ChatGPT Pro",
       "difficulty": "hardest tasks",
       "root": "sonnet-5.5-medium",
@@ -27,5 +27,6 @@
       "implementationMode": ""
     }
   },
-  "harness": "claude-exp"
+  "harness": "claude-fusion",
+  "edition": "fusion"
 }

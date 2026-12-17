@@ -1,9 +1,9 @@
 {
   "schemaVersion": 1,
   "package": "cheapGPT",
-  "version": "1.11.0",
-  "edition": "exp",
-  "harness": "claude-exp",
+  "version": "1.11.1",
+  "edition": "fusion",
+  "harness": "claude-fusion",
   "profiles": {
     "cheap": [
       {

@@ -1,10 +1,10 @@
-# cheapGPT 1.11.0
+# cheapGPT 1.11.1
 
 **cheapGPT** is a project-local workflow for coding agents that spends strong models only where they change the result. A mid-tier **root** (the session you run) coordinates and verifies but never implements. Inexpensive **builders** write the code. A strong **planner** is called only when a choice is consequential. A fresh cheap **reviewer** judges whatever an assertion cannot settle. A small engine (`.cheapgpt/cheapgpt.mjs`) records every step and checks the order of steps.
 
 A bounded change with exact proof takes the **DIRECT** route: the root writes the brief and no planner is called. Work with consequential uncertainty takes the **PLAN** route: the planner settles the shared decisions and divides the work. Both routes build, verify and ask you to accept. Compare the total cost per accepted result, including retries and review. Savings have not yet been measured.
 
-cheapGPT has two standalone **editions** for Codex and Claude Code, plus an experimental edition with Codex CLI builders. Each edition has two **profiles** (`cheap`, `cheap-100`) that set the models. cheapGPT can also run inside [Bridgecode](#with-bridgecode) as an extension, and its builder rows can serve [cLoop](#cheapgpt-and-cloop).
+cheapGPT has three standalone **editions**: Codex, Claude Code, and **Fusion** (formerly `exp`), with a Claude Code root and Codex CLI builders. Each edition has two **profiles** (`cheap`, `cheap-100`) that set the models. cheapGPT can also run inside [Bridgecode](#with-bridgecode) as an extension, and its builder rows can serve [cLoop](#cheapgpt-and-cloop).
 
 ## How it works
 
@@ -64,11 +64,13 @@ Pick the edition that matches the harness you will run the root in. All three ar
 | --- | --- | --- | --- | --- |
 | `codex` | Codex | native Codex subagents (`spawn_agent`, fresh context) | `AGENTS.md` | Codex |
 | `claude` | Claude Code | native `Agent` subagents with explicit model and effort | `CLAUDE.md` | Claude Code |
-| `exp` (experimental) | Claude Code | builders: persistent `codex exec` sessions; planner and reviewer: native `Agent` | `CLAUDE.md` | Claude Code, plus `codex` on `PATH` and logged in |
+| `fusion` (formerly `exp`) | Claude Code | builders: persistent `codex exec` sessions; planner and reviewer: native `Agent` | `CLAUDE.md` | Claude Code, plus `codex` on `PATH` and logged in |
 
 When the host exposes its own `delegate_task`, the root uses it with the assigned model and effort instead.
 
 **Always pass `--edition` on install.** If you leave it out, a new project gets `codex`. `update`, `doctor` and `uninstall` detect the installed edition themselves. `update --edition <another>` is refused. To switch editions, run `uninstall`, then `install --edition <name>`.
+
+**Fusion was called `exp` until 1.11.1.** `--edition exp` still works: it installs Fusion and says so. A project installed as `exp` is a Fusion project. `update` (or `install --edition exp|fusion`) migrates it in place without uninstalling. It keeps the profile, hook mode, your settings and the `cheapgpt/` records, and records `edition: "fusion"` and `migratedFrom` in `.cheapgpt/state.json`.
 
 ## Profiles
 
@@ -80,8 +82,8 @@ Install exactly one profile per project. The **root** column shows the recommend
 | `codex` | `cheap-100` | gpt-6.1-sol medium | gpt-6-astra xhigh | gpt-6.1-terra max | gpt-6-luna max | gpt-6.1-terra medium | ChatGPT Pro |
 | `claude` | `cheap` | Sonnet 5.5 medium | Opus 5.5 xhigh | Sonnet 5.5 medium | Haiku 5.5 xhigh | Sonnet 5.5 medium | Claude Max |
 | `claude` | `cheap-100` | Sonnet 5.5 medium | Fable 5.1 xhigh | Sonnet 5.5 xhigh | Haiku 5.5 xhigh | Sonnet 5.5 medium | Claude Max |
-| `exp` | `cheap` | Sonnet 5.5 medium | Opus 5.5 xhigh | gpt-6.1-terra medium (`codex exec`) | gpt-6-luna max (`codex exec`) | Sonnet 5.5 medium | Claude Max + ChatGPT |
-| `exp` | `cheap-100` | Sonnet 5.5 medium | Fable 5.1 xhigh | gpt-6.1-terra max (`codex exec`) | gpt-6-luna max (`codex exec`) | Sonnet 5.5 medium | Claude Max + ChatGPT Pro |
+| `fusion` | `cheap` | Sonnet 5.5 medium | Opus 5.5 xhigh | gpt-6.1-terra medium (`codex exec`) | gpt-6-luna max (`codex exec`) | Sonnet 5.5 medium | Claude Max + ChatGPT |
+| `fusion` | `cheap-100` | Sonnet 5.5 medium | Fable 5.1 xhigh | gpt-6.1-terra max (`codex exec`) | gpt-6-luna max (`codex exec`) | Sonnet 5.5 medium | Claude Max + ChatGPT Pro |
 
 | Role | Does |
 | --- | --- |
@@ -114,14 +116,14 @@ Read this README completely and inspect the target project before acting. Instal
 
 1. **Confirm the scope.** cheapGPT is project-local. Never install it into a home directory or as a global skill. `--global` is refused. Never use the target project as the package checkout.
 2. **Check for conflicts.** If the project has standalone cLoop or a Bridgecode install, stop and ask the user which package to keep (see above). If it has a `cheapgpt/` folder from 1.10.x or earlier, finish those tasks with the old version and move `cheapgpt/` outside the project before updating. The new engine starts a separate task history.
-3. **Choose with the user.** Pick the edition from the harness you run in (Codex: `codex`, Claude Code: `claude`; offer `exp` only when the user has a Codex login and wants Codex builders under a Claude Code root). Then pick one profile: `cheap` unless the work is among the hardest and the account allows `cheap-100`. Recommend from the tables above. Ask when the harness or account is unclear.
+3. **Choose with the user.** Pick the edition from the harness you run in (Codex: `codex`, Claude Code: `claude`; offer `fusion` only when the user has a Codex login and wants Codex builders under a Claude Code root). Then pick one profile: `cheap` unless the work is among the hardest and the account allows `cheap-100`. Recommend from the tables above. Ask when the harness or account is unclear.
 4. **Get the package.** Use Node.js 18 or newer and Git. Clone the release tag outside the project:
 
    ```sh
-   git clone --branch v1.11.0 --depth 1 https://github.com/Lycvrgvs/cheapGPT.git <checkout>
+   git clone --branch v1.11.1 --depth 1 https://github.com/Lycvrgvs/cheapGPT.git <checkout>
    ```
 
-   Or download the source archive of [v1.11.0](https://github.com/Lycvrgvs/cheapGPT/releases/tag/v1.11.0) and extract it into an empty directory outside the project. Use the absolute path of that directory as `<checkout>`. The installer needs `editions/`, `cards/` and the engine files beside `install.mjs`. There is no npm package and no global CLI.
+   Or download the source archive of [v1.11.1](https://github.com/Lycvrgvs/cheapGPT/releases/tag/v1.11.1) and extract it into an empty directory outside the project. Use the absolute path of that directory as `<checkout>`. The installer needs `editions/`, `cards/` and the engine files beside `install.mjs`. There is no npm package and no global CLI.
 5. **Dry-run, install, check.** From the target project:
 
    ```sh
@@ -138,7 +140,7 @@ Read this README completely and inspect the target project before acting. Instal
 `doctor` checks only the installation on disk. It cannot see whether the host loaded the hooks. Activation is confirmed only by a live turn.
 
 - **Codex CLI (`codex`):** trust the project, review the cheapGPT hooks with `/hooks`, and set the root model (gpt-6.1-sol medium). In the Codex desktop app, use Review hooks or Settings > Hooks.
-- **Claude Code (`claude`, `exp`):** accept the workspace trust dialog, review the hooks with `/hooks` and `.claude/settings.json`, and set the root model with `/model` (Sonnet 5.5 medium). For `exp`, check that `codex` runs and is logged in.
+- **Claude Code (`claude`, `fusion`):** accept the workspace trust dialog, review the hooks with `/hooks` and `.claude/settings.json`, and set the root model with `/model` (Sonnet 5.5 medium). For `fusion`, check that `codex` runs and is logged in. The heartbeat names the active profile and edition.
 
 After installing, `install` prints two lines: a resume check (`node .cheapgpt/cheapgpt.mjs hook-check --after <time>`) and a fallback `cheapGPT check <code>` line. Reopen the same conversation in the project and tell the agent you are back. The agent runs the resume check, matches the new hook receipt to your message and resumes. If the client cannot resume or the match is uncertain, send the `cheapGPT check <code>` line by itself. The agent confirms it only with a matching live receipt (`hook-check <code>` returns `confirmed: true`). Otherwise the hooks are not running: fix the trust or hook review before starting work. A receipt establishes local delivery only. With `--no-hooks`, the root records each user turn itself from the exact prompt.
 
@@ -154,6 +156,23 @@ node .cheapgpt/cheapgpt.mjs audit    # the full record, with exact commands and 
 
 The root opens each work reply with one line naming cheapGPT, the route and the current action. Structured input goes in JSON files under `cheapgpt/`, passed as `@cheapgpt/name.json`, or on standard input with `-`. Recovery commands are `note`, `correct` (back to LOOP from ACCEPT), `replan` (the approach failed) and `stop` (from any active state). Ask to stop at any time. Only your explicit reply on a new turn records acceptance, and merge, publication and deployment stay separate permissions.
 
+## Reporting a problem
+
+After a task is accepted or stopped, you can ask the root to report a problem you met. This works the same in every edition, Codex included.
+
+```sh
+node .cheapgpt/cheapgpt.mjs issue draft                      # a draft from the local record, or "nothing substantiated to report"
+node .cheapgpt/cheapgpt.mjs issue preview @cheapgpt/issue/draft.md
+node .cheapgpt/cheapgpt.mjs issue consent "your exact reply"   # or: issue decline "your exact reply"
+node .cheapgpt/cheapgpt.mjs issue submit
+```
+
+- **Draft.** The draft covers the goal, the observable failure, the earliest supported cause, the attempts, the change and proof that resolved it, and who did what (your discoveries apart from agent actions). The root replaces each `TODO:`. If the record shows no failed check, NOT_MET verdict, correction or replan, the engine says there is nothing substantiated to report.
+- **Preview.** The preview refuses absolute and local paths, emails, credentials and secret assignments. It stores the exact bytes under `cheapgpt/issue/<sha256>.md` and shows you the report and its sha256. The root asks you once.
+- **Consent.** Consent or decline must quote your reply on a new turn after the preview. Consent covers that sha256 only. A changed report needs a new preview and a new answer.
+- **Submit.** `submit` sends those bytes once, on standard input, to the sink configured in `.cheapgpt/report-sink.json`: `{"command": [argv], "preview": [optional argv], "consent": "optional path"}`. If `command` holds `--consent <file>`, the consent record is also written there. Paths must stay inside the project. If the sink refuses, the root redacts, previews and asks again. **Without that file nothing leaves the project:** you get the approved report to file yourself. cheapGPT never configures or contacts a tracker on its own.
+
+
 ## Update
 
 ```sh
@@ -163,12 +182,13 @@ node <checkout>/install.mjs update --project .
 node <checkout>/install.mjs doctor --project .
 ```
 
-Finish active tasks with the engine that started them before updating. When upgrading from 1.10.x or earlier, move the `cheapgpt/` runtime folder outside the project first and leave the hidden `.cheapgpt/` installation in place. `update` keeps the edition, the profile and the hook mode. `--profile` changes the profile. After an update, check activation again with a live turn.
+Finish active tasks with the engine that started them before updating. When upgrading from 1.10.x or earlier, move the `cheapgpt/` runtime folder outside the project first and leave the hidden `.cheapgpt/` installation in place. `update` keeps the edition, the profile and the hook mode, and turns an `exp` install into `fusion` (see Editions). `--profile` changes the profile. After an update, check activation again with a live turn.
 
 ## Commands and options
 
 ```sh
-node <checkout>/install.mjs install   --project . --edition codex|claude|exp --profile cheap|cheap-100
+node <checkout>/install.mjs install   --project . --edition codex|claude|fusion --profile cheap|cheap-100
+node <checkout>/install.mjs --help [--edition …]   # editions, this edition's profiles and models, options
 node <checkout>/install.mjs update    --project . [--profile …]
 node <checkout>/install.mjs doctor    --project .
 node <checkout>/install.mjs uninstall --project .
@@ -187,29 +207,29 @@ If you edit the managed block by hand, `doctor` fails and `update` and `uninstal
 Edition specifics:
 
 - **`codex`** merges a marked `[features.multi_agent_v2]` block into `.codex/config.toml` (native multi-agent with model overrides, 30-minute default wait). Keys you already own are never overwritten, and the installer refuses to guess around dotted or duplicate tables. Codex reads at most 32 KiB of `AGENTS.md` and silently drops the rest. `doctor` warns when a long `AGENTS.md` of your own pushes the cheapGPT block past that limit. `--agents-md-limit 96k` then sets `project_doc_max_bytes = 98304` (Codex applies it to trusted projects). `--agents-md-limit default` and `uninstall` remove it.
-- **`exp`** adds `Bash(codex exec:*)` to `.claude/settings.json`. No `AGENTS.md` in the project may hold a cheapGPT block, because `codex exec` builders would load it as their own policy. `doctor` reports it if one does, and warns when `codex` is not on `PATH`.
+- **`fusion`** adds `Bash(codex exec:*)` to `.claude/settings.json`. No `AGENTS.md` in the project may hold a cheapGPT block, because `codex exec` builders would load it as their own policy. `doctor` reports it if one does, and warns when `codex` is not on `PATH`.
 
 ## What it writes
 
 ```text
-AGENTS.md (codex) / CLAUDE.md (claude, exp)   bounded block between <!-- cheapgpt:managed:start --> and :end -->
+AGENTS.md (codex) / CLAUDE.md (claude, fusion) bounded block between <!-- cheapgpt:managed:start --> and :end -->
 .cheapgpt/cheapgpt.mjs, .cheapgpt/flow.json, .cheapgpt/cards/   the engine, its flow and its cards
-.cheapgpt/state.json                          profile, hashes, hook mode and ownership records
+.cheapgpt/state.json                          edition, profile, hashes, hook mode and ownership records
 codex:          .codex/config.toml (marked blocks), .codex/hooks.json, .codex/hooks/cheapgpt-turn.mjs
-claude, exp:    .claude/settings.json (cheapGPT hook entries; exp: the codex exec permission),
+claude, fusion: .claude/settings.json (cheapGPT hook entries; fusion: the codex exec permission),
                 .claude/hooks/cheapgpt-turn.mjs
 ```
 
-Everything outside the markers stays yours, and `uninstall` removes only what cheapGPT installed. The prompt hook records each turn for `hook-check` and `audit` and returns a heartbeat naming the active profile. On compaction, the Codex hook re-injects the managed block. Claude Code re-reads `CLAUDE.md` itself, so its hook adds only a short recovery reminder.
+Everything outside the markers stays yours, and `uninstall` removes only what cheapGPT installed. Your own files in `.cheapgpt/`, such as `report-sink.json`, stay. The prompt hook records each turn for `hook-check` and `audit` and returns a heartbeat naming the active profile and edition. On compaction, the Codex hook re-injects the managed block. Claude Code re-reads `CLAUDE.md` itself, so its hook adds only a short recovery reminder.
 
 While a task runs, the engine keeps its records in `cheapgpt/` (state, events, packets, plans and evidence). Hooks can record your prompts, and commands and their output can contain private data. Keep these records out of commits, redact secrets before sharing, and preserve them until any audit is complete.
 
 ## Development
 
 ```sh
-node tools/roles.mjs --check          # every edition's roles.json matches its profiles
+node tools/roles.mjs --check          # every edition's roles.json matches its profiles (CRLF checkouts too)
 node tools/flow-diagram.mjs --check   # this README's diagram matches flow.json
 node --test
 ```
 
-Each edition's profiles live in `editions/<edition>/profiles/` (`catalog.json` and one policy file per profile). After changing a profile's role table, run `node tools/roles.mjs` to regenerate `roles.json`, which cLoop vendors for its builders. After changing `flow.json`, run `node tools/flow-diagram.mjs` to rewrite the diagram.
+Each edition's profiles live in `editions/<edition>/profiles/` (`catalog.json` and one policy file per profile). After changing a profile's role table, run `node tools/roles.mjs` to regenerate `roles.json`, which cLoop vendors for its builders. Fusion's is `editions/fusion/profiles/roles.json` (`"edition": "fusion"`); it was `editions/exp/` before 1.11.1. After changing `flow.json`, run `node tools/flow-diagram.mjs` to rewrite the diagram.

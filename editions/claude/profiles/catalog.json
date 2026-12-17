@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "packageVersion": "1.11.0",
+  "packageVersion": "1.11.1",
   "profiles": {
     "cheap": {
       "id": "cheap",
@@ -27,5 +27,6 @@
       "implementationMode": ""
     }
   },
-  "harness": "claude"
+  "harness": "claude",
+  "edition": "claude"
 }

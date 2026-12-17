@@ -7,7 +7,7 @@ import os from 'node:os';
 import {fileURLToPath} from 'node:url';
 
 const installer = fileURLToPath(new URL('../install.mjs', import.meta.url));
-for (const edition of ['codex', 'claude', 'exp']) {
+for (const edition of ['codex', 'claude', 'fusion']) {
   test(edition + ' preserves user turns through the installed hook and audit', t => {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-audit-'));
     t.after(() => fs.rmSync(cwd, {recursive:true,force:true}));

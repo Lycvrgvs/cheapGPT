@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// CheapGPT turn hook — Claude Code edition (claude-edition and exp branches).
+// CheapGPT turn hook — the Claude Code installer’s hook, used by the claude and fusion (formerly exp) editions.
 // UserPromptSubmit -> heartbeat (turn reminder). SessionStart(source=compact) -> short recovery reminder.
 // Claude Code re-reads project-root CLAUDE.md after compaction, so the full block is never injected.
 import { existsSync } from "node:fs";
@@ -37,12 +37,18 @@ function promptId(event) {
   return value == null ? "" : String(value);
 }
 
+// state.edition from 1.11.1; an older Claude Code install with the codex permission is the fusion edition (formerly exp).
+function edition(state) {
+  const name = state.edition || (state.codexPermission ? "fusion" : "claude");
+  return name === "exp" ? "fusion" : name;
+}
+
 function heartbeatContext(state, event) {
   const sha = String(state.managedBlockSha256 || "").slice(0, 16);
   const id = promptId(event) || "unknown";
   const file = state.instructionFile || "CLAUDE.md";
   const lines = [
-    `CheapGPT heartbeat: the CheapGPT hook ran for prompt_id=${id}. Active profile=${state.profile}; preferred root=${state.root}; planner=${state.planner}; reviewer=${state.reviewer}; block sha=${sha}. The CheapGPT orchestration policy in ${file} applies to this turn; if it is not in context, re-read the managed block from ${file} before planning, delegation, or implementation. This heartbeat is direct evidence that the hook ran for this prompt.`,
+    `CheapGPT heartbeat: the CheapGPT hook ran for prompt_id=${id}. Active profile=${state.profile}; edition=${edition(state)}; preferred root=${state.root}; planner=${state.planner}; reviewer=${state.reviewer}; block sha=${sha}. The CheapGPT orchestration policy in ${file} applies to this turn; if it is not in context, re-read the managed block from ${file} before planning, delegation, or implementation. This heartbeat is direct evidence that the hook ran for this prompt.`,
     state.planningMode,
     "Begin work replies with cheapGPT · DIRECT or PLAN · current action. Resume the recorded route for ongoing work.",
   ];

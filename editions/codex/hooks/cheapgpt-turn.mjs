@@ -51,7 +51,7 @@ function heartbeatContext(state, event) {
   const model = event && event.model ? String(event.model) : "";
   const id = turnId(event) || "unknown";
   const lines = [
-    `CHEAPGPT HEARTBEAT: hook executed for current turn_id=${id}. CHEAPGPT ACTIVE: profile=${state.profile} preferred_root="${state.root}" planner="${state.planner}" reviewer="${state.reviewer}" sha=${sha}. Apply the repository CheapGPT orchestration policy to this turn. If the current managed block is unavailable in active context, recover it from AGENTS.md before planning, delegation, or implementation. If asked whether the CheapGPT hook executed for this turn, this heartbeat is direct runtime evidence. Confirm it without falling back to "I cannot verify whether Codex ran the hook."`,
+    `CHEAPGPT HEARTBEAT: hook executed for current turn_id=${id}. CHEAPGPT ACTIVE: profile=${state.profile} edition=codex preferred_root="${state.root}" planner="${state.planner}" reviewer="${state.reviewer}" sha=${sha}. Apply the repository CheapGPT orchestration policy to this turn. If the current managed block is unavailable in active context, recover it from AGENTS.md before planning, delegation, or implementation. If asked whether the CheapGPT hook executed for this turn, this heartbeat is direct runtime evidence. Confirm it without falling back to "I cannot verify whether Codex ran the hook."`,
     state.planningMode,
     "Begin work replies with cheapGPT · DIRECT or PLAN · current action. Resume the recorded route for ongoing work.",
   ];

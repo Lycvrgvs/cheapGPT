@@ -7,7 +7,8 @@ import path from "node:path";
 // catalog.harness -> [cheapGPT edition, matching cLoop edition]
 export const EDITION_PAIRS = {
   codex: ["codex", "codex"],
-  "claude-exp": ["exp", "main"],
+  "claude-fusion": ["fusion", "main"],
+  "claude-exp": ["fusion", "main"], // fusion's harness before 1.11.1
   claude: ["claude", "claude"],
 };
 
