@@ -5,7 +5,7 @@ Write one plan JSON object directly to the new file assigned by the root under c
 - Dynamic work needs the result, constraints, settled choices, open decisions and required observations.
 - Identify dependencies and how outputs meet. Split only where saved effort exceeds coordination cost. When exploration must come first, have the dynamic builder prove the rule before mechanical application.
 
-For each outcome name a real input, plausible failure and distinguishing observation. Use DETERMINISTIC for complete assertions, HYBRID for assertions plus named interpretation and JUDGMENT for interpretation of the observed result. Cover the combined user path. On revision replace only invalidated decisions.
+When one integrated check settles several requirements together, group them in one outcome and name every required assertion. Keep separate outcomes when proof or judgment differs. For each outcome name a real input, plausible failure and distinguishing observation. Use DETERMINISTIC for complete assertions, HYBRID for assertions plus named interpretation and JUDGMENT for interpretation of the observed result. Cover the combined user path. On revision replace only invalidated decisions.
 
 Put binding decisions verbatim in each relevant outcome’s settled array. Tie proof to these decisions. Keep optional advice in top-level suggestions or omit it.
 
