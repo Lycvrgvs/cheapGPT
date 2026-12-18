@@ -184,6 +184,11 @@ test('discover the contract, reject unavailable proof and retain diagnostics wit
   assert.ok(ok('--help').brief);
   refuse('brief', {...brief, probe: undefined});
   refuse('brief', {...brief, probe: [process.execPath,'-e','process.exit(2)']});
+  refuse('brief', {...brief, probe: [process.execPath,'-e','0']});
+  assert.match(ok('--help').brief.probe, /prints what it observed/);
+  const refusals = ok('audit').events.filter(e => e.refusal && e.probe).map(e => e.refusal);
+  assert.match(refusals[0], /the probe exited 2/);
+  assert.match(refusals[1], /exited 0 but printed nothing[\s\S]*must print what it observed/, 'a silent success says what output is needed');
   assert.equal(status().state,'BRIEF');
   ok('brief',{...brief,outcomes:[{...label,integrated:true}]});
   build();

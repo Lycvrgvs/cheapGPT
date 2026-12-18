@@ -158,19 +158,20 @@ The root opens each work reply with one line naming cheapGPT, the route and the 
 
 ## Reporting a problem
 
-After a task is accepted or stopped, you can ask the root to report a problem you met. This works the same in every edition, Codex included.
+After a task is accepted or stopped, you can ask the root to report a problem you met. Only a transferable cheapGPT workflow failure is reported: a defect in the engine, cards, profile or hooks that would recur in another project. The product defect a task found and fixed is not. This works the same in every edition, Codex included.
 
 ```sh
-node .cheapgpt/cheapgpt.mjs issue draft                      # a draft from the local record, or "nothing substantiated to report"
-node .cheapgpt/cheapgpt.mjs issue preview @cheapgpt/issue/draft.md
+node .cheapgpt/cheapgpt.mjs issue draft                      # citable record events and the finding schema, or "nothing substantiated to report"
+node .cheapgpt/cheapgpt.mjs issue draft @cheapgpt/issue/finding.json   # the root's judgment; transferable false ends reporting
+node .cheapgpt/cheapgpt.mjs issue preview
 node .cheapgpt/cheapgpt.mjs issue consent "your exact reply"   # or: issue decline "your exact reply"
 node .cheapgpt/cheapgpt.mjs issue submit
 ```
 
-- **Draft.** The draft covers the goal, the observable failure, the earliest supported cause, the attempts, the change and proof that resolved it, and who did what (your discoveries apart from agent actions). The root replaces each `TODO:`. If the record shows no failed check, NOT_MET verdict, correction or replan, the engine says there is nothing substantiated to report.
-- **Preview.** The preview refuses absolute and local paths, emails, credentials and secret assignments. It stores the exact bytes under `cheapgpt/issue/<sha256>.md` and shows you the report and its sha256. The root asks you once.
+- **Finding.** `issue draft` numbers the record events a report may cite: refusals, failed checks, NOT_MET verdicts, corrections, replans, stops and your turns during the work. With none, the engine says there is nothing substantiated to report. The root then states its own judgment in a finding: whether the failure transfers to other projects and why. The engine checks structure and citations, not wording. `"transferable": false` records a product-only resolution: no draft, and `issue preview` refuses. A method finding needs a title, goal, reproduction steps with expected and observed results, the cause the cited events support apart from what stays uncertain, the remedy that worked and its proof, the general condition, a regression check that tells the defect from its fix, and your discoveries apart from agent actions. The engine renders it as a standalone report naming the cheapGPT version, edition and profile, with the cited events appended.
+- **Preview.** The preview accepts only that rendered draft, unchanged. It refuses absolute and local paths, emails, credentials and secret assignments. It stores the exact bytes under `cheapgpt/issue/<sha256>.md` and shows you the report and its sha256. The root asks you once.
 - **Consent.** Consent or decline must quote your reply on a new turn after the preview. Consent covers that sha256 only. A changed report needs a new preview and a new answer.
-- **Submit.** `submit` sends those bytes once, on standard input, to the sink configured in `.cheapgpt/report-sink.json`: `{"command": [argv], "preview": [optional argv], "consent": "optional path"}`. If `command` holds `--consent <file>`, the consent record is also written there. Paths must stay inside the project. If the sink refuses, the root redacts, previews and asks again. **Without that file nothing leaves the project:** you get the approved report to file yourself. cheapGPT never configures or contacts a tracker on its own.
+- **Submit.** `submit` sends those bytes once, on standard input, to the sink configured in `.cheapgpt/report-sink.json`: `{"command": [argv], "preview": [optional argv], "consent": "optional path"}`. If `command` holds `--consent <file>`, the consent record is also written there. Paths must stay inside the project. If the sink refuses, the root redacts the finding, drafts, previews and asks again. **Without that file nothing leaves the project:** you get the approved report to file yourself. cheapGPT never configures or contacts a tracker on its own.
 
 
 ## Update

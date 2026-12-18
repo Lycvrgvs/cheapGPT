@@ -1,4 +1,5 @@
-// Issue reports after a resolved problem: a draft from the record, a redacted preview bound to its sha256, the owner's
+// Issue reports after a resolved problem: only a transferable cheapGPT workflow failure, judged by the root in a finding
+// that cites this task's record; a redacted preview of the engine-rendered report bound to its sha256, the owner's
 // consent or decline on a new turn, and one submission to an offline sink. fixtures/issue-sink.mjs.txt is Bridge-eval's
 // mock tracker (core/bridge-eval/tools/issue-sink.mjs, copied unchanged; stored as .txt so node --test does not run it):
 // it never touches the network.
@@ -61,10 +62,27 @@ function resolvedTask(p, { fail = true } = {}) {
   ok('accept', 'Yes, I accept this result.');
 }
 
-const finished = draft => draft
-  .replace('# TODO: one line naming the observable problem', '# Sum printed Total 23: arguments were joined as text')
-  .replace('TODO: the earliest cause the evidence above supports, or "unknown".', 'The arguments stayed strings, so + joined them.')
-  .replace('TODO: the change that resolved it, in one or two sentences.', 'Both arguments are converted to numbers before adding.');
+// The root's finding for a transferable workflow failure, citing record events by the numbers issue draft lists.
+const pick = (events, re) => { const e = events.find(x => re.test(x.line)); assert.ok(e, 'no listed event matches ' + re + ': ' + JSON.stringify(events)); return e.n; };
+function methodFinding(events, over = {}) {
+  const failed = pick(events, /run sum .*exited 1/), owner = pick(events, /owner turn: "It prints Total 23/);
+  return { transferable: true, judgment: 'Any DIRECT task whose first check fails reaches the same step: the loop gives no cue to diagnose before rebuilding.',
+    title: 'LOOP gives no diagnosis cue after a failed deterministic check',
+    goal: 'After a failed DETERMINISTIC run the root should diagnose before the next build.',
+    evidence: [failed, owner],
+    sequence: [{ action: 'Brief a DIRECT task, build a candidate that fails its check, run the outcome', expected: 'status names diagnosis as the next step', observed: 'status names build again' }],
+    cause: { supported: 'The failed run only sets next to repair, which the card reads as rebuild.', evidence: [failed], uncertainty: 'Whether other hosts read repair the same way.' },
+    remedy: { change: 'The root diagnosed the failure from the run output before rebuilding.', proof: 'The second build passed the same recorded check.' },
+    condition: 'A DETERMINISTIC outcome fails its first run in any route.',
+    regression: { check: 'Fail a DETERMINISTIC run and read status.next and the loop card', before: 'next is repair with no diagnosis step', after: 'the diagnosis step is named before the rebuild' },
+    attribution: { owner: 'The owner saw Total 23 and named the cause.', agents: 'The root and builder dev-one built, ran and repaired.' }, ...over };
+}
+function drafted(p, over) {
+  const listed = p.ok('issue', 'draft');
+  assert.equal(listed.substantiated, 'judge');
+  p.write('cheapgpt/issue/finding.json', JSON.stringify(methodFinding(listed.events, over)));
+  return p.ok('issue', 'draft', '@cheapgpt/issue/finding.json');
+}
 
 test('reporting waits until the problem is resolved, and a clean record has nothing substantiated to report', t => {
   const p = project(t);
@@ -79,37 +97,84 @@ test('reporting waits until the problem is resolved, and a clean record has noth
   assert.equal(q.exists('cheapgpt/issue/draft.md'), false);
 });
 
-test('the draft distills the record, separates the owner from agents and must be finished before the preview', t => {
+test('a product-only resolution produces no draft and no outbound preview', t => {
   const p = project(t);
   resolvedTask(p);
-  const { report } = p.ok('issue', 'draft');
-  for (const section of ['## Goal', '## Observable failure', '## Earliest supported cause', '## Attempts', '## Successful change and proof', '## Who did what'])
+  const listed = p.ok('issue', 'draft');
+  assert.equal(listed.substantiated, 'judge');
+  assert.match(listed.next, /transferable cheapGPT workflow failure/);
+  assert.ok(listed.finding.regression && listed.finding.cause.uncertainty, 'the schema names every required part');
+  assert.match(p.refuse('issue', 'preview').error, /No method finding drafted/);
+  p.write('cheapgpt/issue/finding.json', JSON.stringify({ transferable: false, judgment: 'The arguments were joined as text in this product; no workflow step failed.' }));
+  const done = p.ok('issue', 'draft', '@cheapgpt/issue/finding.json');
+  assert.equal(done.substantiated, false); assert.equal(done.method, false);
+  assert.match(done.message, /Product-only/);
+  assert.equal(p.exists('cheapgpt/issue/draft.md'), false);
+  p.write('cheapgpt/issue/draft.md', '# Sum joined arguments as text\n');
+  assert.match(p.refuse('issue', 'preview').error, /Product-only/);
+  assert.match(p.refuse('issue', 'preview', '@cheapgpt/issue/draft.md').error, /Product-only/);
+  p.ok('turn', 'yes');
+  assert.match(p.refuse('issue', 'consent', 'yes').error, /Preview the report first/);
+  assert.match(p.refuse('issue', 'submit').error, /consent/);
+  assert.equal(p.exists('.bridge-eval/consent.json'), false);
+  assert.equal(p.exists('.bridge-eval/sink'), false);
+  assert.equal(p.ok('audit').events.filter(e => e.sink || e.sinkPreview).length, 0, 'nothing reached the sink, not even its preview');
+  assert.equal(p.ok('report').issue.status, 'product-only');
+});
+
+test('a method finding needs an explicit judgment and every reproducible part, cited from this record', t => {
+  const p = project(t);
+  resolvedTask(p);
+  const { events } = p.ok('issue', 'draft');
+  const owner = pick(events, /owner turn: "It prints Total 23/);
+  assert.ok(!events.some(e => /Yes, I accept/.test(e.line)), 'the acceptance is the decision, not evidence');
+  const tryFinding = f => { p.write('cheapgpt/issue/finding.json', JSON.stringify(f)); return p.refuse('issue', 'draft', '@cheapgpt/issue/finding.json').error; };
+  const base = methodFinding(events);
+  const { transferable, ...noJudgment } = base;
+  assert.match(tryFinding(noJudgment), /transferable/);
+  assert.match(tryFinding({ ...base, judgment: '' }), /judgment/);
+  for (const key of ['title', 'goal', 'condition']) assert.match(tryFinding({ ...base, [key]: ' ' }), new RegExp(key));
+  assert.match(tryFinding({ ...base, sequence: [] }), /sequence/);
+  assert.match(tryFinding({ ...base, sequence: [{ action: 'x', expected: 'y' }] }), /sequence\[0\]\.observed/);
+  assert.match(tryFinding({ ...base, cause: { ...base.cause, uncertainty: '' } }), /cause\.uncertainty/);
+  assert.match(tryFinding({ ...base, remedy: { change: 'x' } }), /remedy\.proof/);
+  assert.match(tryFinding({ ...base, regression: { check: 'x', before: 'y' } }), /regression\.after/);
+  assert.match(tryFinding({ ...base, attribution: { agents: 'x' } }), /attribution\.owner/);
+  assert.match(tryFinding({ ...base, evidence: [] }), /evidence/);
+  assert.match(tryFinding({ ...base, evidence: [9999] }), /event 9999/);
+  assert.match(tryFinding({ ...base, cause: { ...base.cause, evidence: [owner + 1000] } }), /not a citable event/);
+  assert.match(tryFinding({ ...base, evidence: [owner] }), /cause\.evidence must be part of evidence/);
+  p.write('cheapgpt/issue/finding.json', JSON.stringify({ ...base, condition: 'Seen in C:\\Users\\someone\\proj\\app.cjs, mail someone@example.com' }));
+  const leaky = p.refuse('issue', 'draft', '@cheapgpt/issue/finding.json');
+  assert.deepEqual([...new Set(leaky.leaks.map(l => l.kind))].sort(), ['absolute path', 'email address']);
+  assert.equal(p.exists('cheapgpt/issue/draft.md'), false);
+
+  const { report } = drafted(p);
+  for (const section of ['## Goal', '## Steps to reproduce', '## Cause', '## Remedy and proof', '## General condition', '## Regression check', '## Who did what', '## Engine record'])
     assert.ok(report.includes(section), section);
-  assert.match(report, /outcome sum, attempt 1: `node(\.exe)? app\.cjs 2 3` exited 1/);
-  assert.match(report, /attempt 2, dynamic builder dev-one: Converted both arguments/);
-  assert.match(report, /sum \(DETERMINISTIC\) MET/);
-  assert.match(report, /Owner: [\s\S]*It prints Total 23 instead of Total 5/);
-  assert.doesNotMatch(report, /Yes, I accept this result/, 'the acceptance is the decision, not a discovery');
+  assert.match(report, /^# LOOP gives no diagnosis cue/);
+  assert.match(report, /cheapGPT \d+\.\d+\.\d+, unknown edition, unknown profile; DIRECT route, task accepted by the owner/);
+  assert.match(report, /Expected: status names diagnosis[\s\S]*Observed: status names build/);
+  assert.match(report, /Supported by events #\d+: The failed run[\s\S]*Uncertain: Whether other hosts/);
+  assert.match(report, /With the defect: [\s\S]*Once fixed: /);
+  assert.match(report, /Owner: The owner saw Total 23[\s\S]*Agents: The root/);
+  assert.match(report, /- #\d+ \S+ run sum `node(\.exe)? app\.cjs 2 3` exited 1/);
   assert.ok(!report.includes(p.cwd) && !report.includes(p.cwd.replaceAll('\\', '/')), 'no absolute project path');
-  const msys = p.cwd.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (_, d) => '/' + d.toLowerCase());
-  p.ok('turn', `Also seen in ${msys}/app.cjs and /tmp/tmp.x1/app.cjs`);
-  const again = p.ok('issue', 'draft').report;
-  assert.doesNotMatch(again, /Also seen/, 'owner turns after the decision are not part of the problem');
-  assert.match(p.refuse('issue', 'preview').error, /Replace every TODO/);
+
+  p.write('cheapgpt/other.md', report);
+  assert.match(p.refuse('issue', 'preview', '@cheapgpt/other.md').error, /only the draft rendered/);
+  p.write('cheapgpt/issue/draft.md', report.replace('LOOP gives', 'Edited: LOOP gives'));
+  assert.match(p.refuse('issue', 'preview').error, /draft changed/);
+  p.write('cheapgpt/issue/draft.md', report);
+  assert.equal(p.ok('issue', 'preview').report, report);
 });
 
 test('consent is bound to the previewed sha256 on a new owner turn, and exactly that report reaches the mock sink once', t => {
   const p = project(t);
   resolvedTask(p);
-  const draft = p.ok('issue', 'draft').report;
-  p.write('cheapgpt/issue/leaky.md', finished(draft) + '\nSeen in C:\\Users\\someone\\proj\\app.cjs, mail me at someone@example.com, built in /tmp/tmp.x1/app.cjs\n');
-  const leaky = p.refuse('issue', 'preview', '@cheapgpt/issue/leaky.md');
-  assert.deepEqual([...new Set(leaky.leaks.map(l => l.kind))].sort(), ['absolute path', 'email address', 'local path']);
   assert.match(p.refuse('issue', 'consent', 'yes').error, /Preview the report first/);
-
-  const text = finished(draft);
-  p.write('cheapgpt/issue/report.md', text);
-  const preview = p.ok('issue', 'preview', '@cheapgpt/issue/report.md');
+  const text = drafted(p).report;
+  const preview = p.ok('issue', 'preview');
   assert.equal(preview.sha256, sha(text));
   assert.equal(preview.report, text);
   assert.match(preview.next, /ask once/);
@@ -142,8 +207,8 @@ test('consent is bound to the previewed sha256 on a new owner turn, and exactly 
 test('a declined report runs no submit, writes no consent record and leaves the sink empty', t => {
   const p = project(t);
   resolvedTask(p);
-  p.write('cheapgpt/issue/report.md', finished(p.ok('issue', 'draft').report));
-  p.ok('issue', 'preview', '@cheapgpt/issue/report.md');
+  drafted(p);
+  p.ok('issue', 'preview');
   p.ok('turn', 'No, do not send it.');
   const declined = p.ok('issue', 'decline', 'No, do not send it.');
   assert.equal(declined.sent, false);
@@ -154,12 +219,11 @@ test('a declined report runs no submit, writes no consent record and leaves the 
   assert.equal(p.ok('audit').events.filter(e => e.sink).length, 0);
 });
 
-test('without a configured sink nothing is sent; a sink refusal needs a new preview and a new consent', t => {
+test('without a configured sink nothing is sent; a sink refusal needs a new draft, preview and consent', t => {
   const p = project(t, { sink: false });
   resolvedTask(p);
-  const text = finished(p.ok('issue', 'draft').report);
-  p.write('cheapgpt/issue/report.md', text);
-  assert.match(p.ok('issue', 'preview', '@cheapgpt/issue/report.md').sink, /none: nothing is sent/);
+  drafted(p);
+  assert.match(p.ok('issue', 'preview').sink, /none: nothing is sent/);
   p.ok('turn', 'Send it.');
   p.ok('issue', 'consent', 'Send it.');
   assert.match(p.refuse('issue', 'submit').error, /No report sink is configured[\s\S]*file themselves/);
@@ -167,16 +231,17 @@ test('without a configured sink nothing is sent; a sink refusal needs a new prev
   const q = project(t, { sink: false });
   q.write('.cheapgpt/report-sink.json', JSON.stringify({ command: [process.execPath, '-e', "process.stdin.resume();process.stdin.on('end',()=>{console.log('refused: too long');process.exit(3)})"] }));
   resolvedTask(q);
-  q.write('cheapgpt/issue/report.md', finished(q.ok('issue', 'draft').report));
-  q.ok('issue', 'preview', '@cheapgpt/issue/report.md');
+  drafted(q);
+  q.ok('issue', 'preview');
   q.ok('turn', 'Send it.');
   q.ok('issue', 'consent', 'Send it.');
   const refused = q.refuse('issue', 'submit');
   assert.equal(refused.refused, true);
   assert.match(refused.next, /preview again and ask the owner again/);
   assert.match(q.refuse('issue', 'submit').error, /consent/);
-  q.write('cheapgpt/issue/report.md', finished(q.ok('issue', 'draft').report).replace('## Goal', '## Goal (short)'));
-  q.ok('issue', 'preview', '@cheapgpt/issue/report.md');
+  drafted(q, { title: 'LOOP gives no diagnosis cue (short)' });
+  assert.match(q.refuse('issue', 'consent', 'Send it.').error, /Preview the report first/, 'a new draft drops the earlier preview');
+  q.ok('issue', 'preview');
   assert.match(q.refuse('issue', 'consent', 'Send it.').error, /new turn/);
 });
 
@@ -184,8 +249,8 @@ test('a sink configuration may not write the consent record outside the project'
   const p = project(t, { sink: false });
   p.write('.cheapgpt/report-sink.json', JSON.stringify({ command: ['node', 'x.mjs', '--consent', '../outside.json'] }));
   resolvedTask(p);
-  p.write('cheapgpt/issue/report.md', finished(p.ok('issue', 'draft').report));
-  assert.match(p.refuse('issue', 'preview', '@cheapgpt/issue/report.md').error, /inside the project/);
+  drafted(p);
+  assert.match(p.refuse('issue', 'preview').error, /inside the project/);
 });
 
 test('codex edition: hook-recorded owner turns carry the report from preview to the mock sink', t => {
@@ -197,16 +262,22 @@ test('codex edition: hook-recorded owner turns carry the report from preview to 
   fs.mkdirSync(path.join(cwd, '.cheapgpt'), { recursive: true });
   fs.writeFileSync(path.join(cwd, '.cheapgpt', 'report-sink.json'), JSON.stringify(SINK_CONFIG));
   assert.match(node([installer, 'install', '--project', cwd, '--edition', 'codex', '--profile', 'cheap']), /doctor: ok/);
-  assert.match(fs.readFileSync(path.join(cwd, 'AGENTS.md'), 'utf8'), /## Reporting[\s\S]*issue consent/);
+  assert.match(fs.readFileSync(path.join(cwd, 'AGENTS.md'), 'utf8'), /## Reporting[\s\S]*transferable cheapGPT workflow failure[\s\S]*issue consent/);
   const say = prompt => node(['.codex/hooks/cheapgpt-turn.mjs'], JSON.stringify({ cwd, hook_event_name: 'UserPromptSubmit', prompt, turn_id: 't' }));
   const engine = path.join(cwd, '.cheapgpt', 'cheapgpt.mjs');
   const run = (...args) => JSON.parse(spawnSync(process.execPath, [engine, ...args], { cwd, encoding: 'utf8' }).stdout);
   say('Print a labeled sum');
   run('init', 'DIRECT', 'sum', 'Bounded');
-  run('stop', 'The owner found the output joined as text and stopped the task.');
-  const report = '# Sum joined arguments as text\n\nThe owner stopped the task after seeing Total 23 instead of Total 5. Cause: string arguments. Owner discovered it; the agent built it.\n';
-  fs.writeFileSync(path.join(cwd, 'cheapgpt-report.md'), report);
-  const preview = run('issue', 'preview', '@cheapgpt-report.md');
+  run('stop', 'The brief schema rejected a valid probe, so no check could be recorded.');
+  const { events } = run('issue', 'draft');
+  const stop = pick(events, /stop by the root/);
+  fs.mkdirSync(path.join(cwd, 'cheapgpt', 'issue'), { recursive: true });
+  const finding = { ...methodFinding([{ n: stop, line: 'run sum exited 1' }, { n: stop, line: 'owner turn: "It prints Total 23' }]),
+    cause: { supported: 'The task stopped before any check could be recorded.', evidence: [stop], uncertainty: 'unknown' } };
+  fs.writeFileSync(path.join(cwd, 'cheapgpt', 'issue', 'finding.json'), JSON.stringify(finding));
+  const { report } = run('issue', 'draft', '@cheapgpt/issue/finding.json');
+  assert.match(report, /codex edition, cheap profile; DIRECT route, task stopped/);
+  const preview = run('issue', 'preview');
   assert.equal(preview.sha256, sha(report));
   assert.match(say('Yes, send it.'), /Recorded user turn/);
   assert.equal(run('issue', 'consent', 'Yes, send it.').consented, sha(report));

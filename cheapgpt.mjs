@@ -142,46 +142,105 @@ function taskEvents() {
 }
 const firstLine = text => redact(String(text ?? '').split('\n').map(x => x.trim()).find(Boolean) ?? '', 200);
 const shown = argv => redact((argv || []).map(a => /[\\/]/.test(a) && path.isAbsolute(a) ? path.basename(a) : a).join(' '), 160);
-function draftIssue() {
-  const events = taskEvents().filter(e => !e.refusal || e.command !== 'issue');
-  const failed = [], attempts = [], user = [], fixes = [];
+// A report goes upstream only for a transferable cheapGPT workflow failure, never for the product defect the task fixed.
+// The engine cannot judge transfer: the root states it in a finding and cites the record events that support it.
+// issue draft lists the citable events; issue draft @finding.json checks the finding against the record and renders
+// the only report that issue preview accepts. A finding with "transferable": false ends reporting: no draft, no preview.
+function evidenceEvents() {
+  const list = [];
   let decided = false; // owner turns after the decision (asking for this report, consenting) are not part of the problem
-  for (const e of events) {
-    if (e.command === 'turn' && e.actor === 'user' && !decided && e.prompt !== s.acceptance) user.push('- turn: "' + redact(e.prompt, 200) + '"');
+  taskEvents().forEach((e, i) => {
+    const n = i + 1, at = (e.time || '').slice(11, 19);
+    if (e.command !== 'issue') {
+      if (e.refusal) list.push({n, line: at + ' the engine refused `' + e.command + '`: ' + redact(e.refusal, 200)});
+      else if (e.command === 'turn' && e.actor === 'user' && !decided && e.prompt !== s.acceptance) list.push({n, line: at + ' owner turn: "' + redact(e.prompt, 200) + '"'});
+      else if (e.run && (e.run.exit !== 0 || e.run.error || !e.run.ready))
+        list.push({n, line: at + ' run ' + e.args[0] + ' `' + shown(e.run.command) + '` ' + (e.run.error ? 'failed to run: ' + redact(e.run.error, 160) :
+          e.run.exit !== 0 ? 'exited ' + e.run.exit + ': ' + firstLine(e.run.stderr || e.run.stdout) : e.run.after !== e.run.revision ? 'changed the candidate while it ran' : 'produced no output')});
+      else if (e.command === 'review' && Array.isArray(e.verdicts) && e.verdicts.some(v => v?.status === 'NOT_MET'))
+        list.push({n, line: at + ' reviewer found ' + e.verdicts.filter(v => v?.status === 'NOT_MET').map(v => v.id + ' NOT_MET: ' + redact(v.reason, 160)).join('; ')});
+      else if (['correct', 'replan', 'stop'].includes(e.command)) list.push({n, line: at + ' ' + e.command + ' by the root: ' + redact(e.args.join(' '), 200)});
+    }
     if (['DONE', 'STOPPED'].includes(e.after) && !e.refusal) decided = true;
-    if (e.refusal) attempts.push('- the engine refused `' + e.command + '`: ' + redact(e.refusal, 200));
-    else if (e.run && (e.run.exit !== 0 || e.run.error || !e.run.ready))
-      failed.push('- outcome ' + e.args[0] + ', attempt ' + e.run.attempt + ': `' + shown(e.run.command) + '` ' +
-        (e.run.error ? 'failed to run: ' + redact(e.run.error, 160) : e.run.exit !== 0 ? 'exited ' + e.run.exit + ': ' + firstLine(e.run.stderr || e.run.stdout) :
-          e.run.after !== e.run.revision ? 'changed the candidate while it ran' : 'produced no output'));
-    if (e.command === 'review' && Array.isArray(e.verdicts)) for (const v of e.verdicts)
-      if (v.status === 'NOT_MET') failed.push('- reviewer ' + e.actor + ' found ' + v.id + ' NOT_MET: ' + redact(v.reason, 200));
-    if (e.command === 'build' && !e.refusal) attempts.push('- attempt ' + e.attempt + ', ' + e.requestedRole + ' builder ' + e.actor + ': ' + redact(e.evidence, 200));
-    if (['correct', 'replan'].includes(e.command) && !e.refusal) attempts.push('- ' + e.command + ' by the root: ' + redact(e.args.join(' '), 200));
+  });
+  return list;
+}
+const FINDING = {transferable: 'true only for a cheapGPT workflow failure that would recur in another project; false for a product-only defect',
+  judgment: 'why it transfers to other projects, or why it is product-only', title: 'one line naming the workflow failure',
+  goal: 'what the workflow step was meant to achieve, stated without this project', evidence: ['numbers of the listed record events that show it'],
+  sequence: [{action: 'what was done, in reproducible terms', expected: 'what the workflow should have done', observed: 'what it did'}],
+  cause: {supported: 'the earliest cause the cited events support', evidence: ['subset of evidence'], uncertainty: 'what the record leaves open, or none'},
+  remedy: {change: 'the step, change or workaround that worked', proof: 'the observation showing it worked'},
+  condition: 'the general condition under which it recurs', regression: {check: 'a check that tells the defect apart from its fix', before: 'its result with the defect', after: 'its result once fixed'},
+  attribution: {owner: 'what the owner discovered or decided', agents: 'what the root and its workers did'}};
+function installed() {
+  try { const st = JSON.parse(read('.cheapgpt/state.json')); return {edition: st.edition || 'unknown', profile: st.profile || 'unknown'}; }
+  catch { return {edition: 'unknown', profile: 'unknown'}; }
+}
+function renderFinding(f) {
+  const text = (v, name) => { check(nonempty(v), 'The finding needs ' + name + ' (see the schema from issue draft)'); return v.trim(); };
+  const obj = (v, name) => { check(v && typeof v === 'object' && !Array.isArray(v), 'The finding needs ' + name + ' as an object'); return v; };
+  const listed = new Map(evidenceEvents().map(e => [e.n, e.line]));
+  const refs = (v, name) => {
+    check(Array.isArray(v) && v.length && v.every(n => Number.isInteger(n)), 'The finding needs ' + name + ' as a nonempty array of event numbers');
+    for (const n of v) check(listed.has(n), name + ' cites event ' + n + ', which is not a citable event of this task. Run issue draft for the list');
+    return [...new Set(v)];
+  };
+  const evidence = refs(f.evidence, 'evidence'), cause = obj(f.cause, 'cause'), causeRefs = refs(cause.evidence, 'cause.evidence');
+  check(causeRefs.every(n => evidence.includes(n)), 'cause.evidence must be part of evidence');
+  check(Array.isArray(f.sequence) && f.sequence.length, 'The finding needs sequence as a nonempty array of {action, expected, observed}');
+  const steps = f.sequence.map((x, i) => [(i + 1) + '. ' + text(x?.action, 'sequence[' + i + '].action'),
+    '   Expected: ' + text(x.expected, 'sequence[' + i + '].expected'), '   Observed: ' + text(x.observed, 'sequence[' + i + '].observed')].join('\n'));
+  const remedy = obj(f.remedy, 'remedy'), regression = obj(f.regression, 'regression'), who = obj(f.attribution, 'attribution'), {edition, profile} = installed();
+  return ['# ' + text(f.title, 'title'), '',
+    'cheapGPT ' + flow.version + ', ' + edition + ' edition, ' + profile + ' profile; ' + s.route + ' route, task ' + (s.state === 'DONE' ? 'accepted by the owner' : 'stopped') + '.', '',
+    '## Goal', text(f.goal, 'goal'), '',
+    '## Steps to reproduce', ...steps, '',
+    '## Cause', 'Supported by events ' + causeRefs.map(n => '#' + n).join(', ') + ': ' + text(cause.supported, 'cause.supported'),
+    'Uncertain: ' + text(cause.uncertainty, 'cause.uncertainty'), '',
+    '## Remedy and proof', text(remedy.change, 'remedy.change'), 'Proof: ' + text(remedy.proof, 'remedy.proof'), '',
+    '## General condition', text(f.condition, 'condition'), 'Why it transfers: ' + text(f.judgment, 'judgment'), '',
+    '## Regression check', text(regression.check, 'regression.check'), 'With the defect: ' + text(regression.before, 'regression.before'),
+    'Once fixed: ' + text(regression.after, 'regression.after'), '',
+    '## Who did what', 'Owner: ' + text(who.owner, 'attribution.owner'), 'Agents: ' + text(who.agents, 'attribution.agents'), '',
+    '## Engine record', ...evidence.map(n => '- #' + n + ' ' + listed.get(n)), ''].join('\n');
+}
+function draftIssue(source) {
+  const listed = evidenceEvents(), draftFile = ISSUE_DIR + '/draft.md';
+  if (!source) {
+    if (!listed.length) return {substantiated: false, state: s.state, slug: s.slug,
+      message: 'Nothing substantiated to report: this task record has no refusal, failed check, NOT_MET verdict, correction, replan, stop or owner turn during the work. Tell the owner so instead of writing a report.'};
+    return {substantiated: 'judge', events: listed, finding: FINDING,
+      next: 'Report only a transferable cheapGPT workflow failure: a defect in the engine, cards, profile or hooks that would recur in another project. ' +
+        'A product defect the task found and fixed is not reportable. Write your judgment as JSON with this schema under cheapgpt/issue/ and run issue draft @that-file. ' +
+        'For a product-only resolution write {"transferable": false, "judgment": "why"}: nothing is drafted or previewed. State facts so a maintainer can reproduce them without this project; no absolute paths, emails, credentials, raw logs or transcripts.'};
   }
-  if (!failed.length && !events.some(e => ['correct', 'replan'].includes(e.command) && !e.refusal)) return null;
-  for (const item of outcomes()) {
-    const run = s.runs[item.id];
-    if (item.status === 'MET') fixes.push('- ' + item.id + ' (' + item.kind + ') MET' + (run?.command ? ' by `' + shown(run.command) + '` exit ' + run.exit : '') +
-      (run?.verdict ? '; reviewer: ' + redact(run.verdict.reason, 160) : '') + '. Proof: ' + redact(item.proof, 160));
-    else fixes.push('- ' + item.id + ' still ' + item.status + ': ' + redact(item.proof, 160));
+  check(source.startsWith('@'), 'issue draft [@finding.json]');
+  const f = json(source);
+  check(f && typeof f === 'object' && typeof f.transferable === 'boolean', 'The finding needs "transferable": true or false');
+  check(nonempty(f.judgment), 'The finding needs judgment: why it transfers, or why it is product-only');
+  fs.rmSync(draftFile, {force: true});
+  if (!f.transferable) {
+    s.issue = {status: 'product-only', judgment: redact(f.judgment, 400), at: event.time};
+    return {substantiated: false, method: false, judgment: s.issue.judgment,
+      message: 'Product-only resolution: no transferable cheapGPT workflow failure. Tell the owner there is nothing to report upstream; show no report preview.'};
   }
-  return ['# TODO: one line naming the observable problem', '',
-    'From a cheapGPT ' + flow.version + ' task record (' + s.route + ' route, ended ' + s.state + (s.state === 'STOPPED' ? ': ' + redact(s.stop, 160) : ', accepted by the owner') + ').', '',
-    '## Goal', redact(s.spec?.goal || s.request, 400), '',
-    '## Observable failure', ...failed, '',
-    '## Earliest supported cause', 'TODO: the earliest cause the evidence above supports, or "unknown".', '',
-    '## Attempts', ...(attempts.length ? attempts : ['- none recorded']), '',
-    '## Successful change and proof', 'TODO: the change that resolved it, in one or two sentences.', ...fixes, '',
-    '## Who did what',
-    'Owner: ' + (user.length ? 'turns during the task, summarize what the owner discovered or corrected:' : 'no turns between the request and the decision.'), ...user,
-    'Agent: the builds, checks and corrections above, by the root and its workers.', ''].join('\n');
+  const text = renderFinding(f), found = leaks(text);
+  if (found.length) { process.exitCode = 1; return {leaks: found, next: 'Redact these details from the finding (project-relative terms, no emails, credentials, raw logs or transcripts) and run issue draft again.'}; }
+  fs.mkdirSync(ISSUE_DIR, {recursive: true});
+  fs.writeFileSync(draftFile, text);
+  s.issue = {status: 'drafted', draftSha: digest(text), at: event.time};
+  return {substantiated: true, method: true, draft: draftFile, report: text,
+    next: 'Read the draft against the record. To change it, revise the finding and run issue draft again. Then issue preview.'};
 }
 function reportText(source) {
-  if (!source) return fs.readFileSync(ISSUE_DIR + '/draft.md', 'utf8');
-  if (source === '-') return fs.readFileSync(0, 'utf8');
-  check(source.startsWith('@'), 'issue preview [@file|-]');
-  return fs.readFileSync(source.slice(1), 'utf8');
+  check(!source || source === '@' + ISSUE_DIR + '/draft.md', 'issue preview takes only the draft rendered by issue draft @finding.json. To change the report, revise the finding and draft again.');
+  check(s.issue?.draftSha && s.issue.status !== 'product-only', s.issue?.status === 'product-only' ?
+    'Product-only resolution: there is no method finding to preview. Tell the owner nothing is reported.' :
+    'No method finding drafted: run issue draft, judge transfer, then issue draft @finding.json');
+  const text = fs.existsSync(ISSUE_DIR + '/draft.md') ? fs.readFileSync(ISSUE_DIR + '/draft.md', 'utf8') : '';
+  check(digest(text) === s.issue.draftSha, 'The draft changed after issue draft. Revise the finding and draft again');
+  return text;
 }
 function ownerReply(sub) {
   check(s.issue?.status === 'previewed', 'Preview the report first: issue preview, then ask the owner once');
@@ -195,19 +254,10 @@ function issue() {
   check(['DONE', 'STOPPED'].includes(s.state), 'Report a problem only after it is resolved: accept or stop the task first');
   event.actor = 'root';
   event.requestedRole = 'root';
-  if (a === 'draft') {
-    const text = draftIssue();
-    if (!text) return {substantiated: false, state: s.state, slug: s.slug,
-      message: 'Nothing substantiated to report: this task record has no failed check, NOT_MET verdict, refusal, correction or replan. Tell the owner so instead of writing a report.'};
-    fs.mkdirSync(ISSUE_DIR, {recursive: true});
-    fs.writeFileSync(ISSUE_DIR + '/draft.md', text);
-    return {substantiated: true, draft: ISSUE_DIR + '/draft.md', report: text,
-      next: 'Replace each TODO: from the evidence (write unknown when the record does not support a cause). Keep it short: no absolute paths, emails, credentials, raw logs or transcripts. Then issue preview.'};
-  }
+  if (a === 'draft') return draftIssue(b);
   if (a === 'preview') {
     const text = reportText(b);
     check(nonempty(text), 'Empty report');
-    check(!/\bTODO:/.test(text), 'Replace every TODO: with what the record supports, or unknown, before the preview');
     const sha = digest(text), found = leaks(text), cfg = sinkConfig();
     if (cfg?.preview) {
       const r = spawnSync(cfg.preview[0], cfg.preview.slice(1), {input: text, encoding: 'utf8', timeout: 30000, maxBuffer: 1024 * 1024});
@@ -226,7 +276,7 @@ function issue() {
     fs.mkdirSync(ISSUE_DIR, {recursive: true});
     const file = ISSUE_DIR + '/' + sha + '.md';
     fs.writeFileSync(file, text);
-    s.issue = {status: 'previewed', sha256: sha, bytes: Buffer.byteLength(text), file, previewTurn: s.turn, previewedAt: event.time};
+    s.issue = {status: 'previewed', draftSha: s.issue.draftSha, sha256: sha, bytes: Buffer.byteLength(text), file, previewTurn: s.turn, previewedAt: event.time};
     return {sha256: sha, bytes: s.issue.bytes, report: text, leaks: [],
       sink: cfg ? 'configured in ' + SINK + ': ' + cfg.command.join(' ') : 'none: nothing is sent; after consent the owner files this report themselves',
       next: 'Show the owner this exact report and its sha256 and ask once whether to send it. On their reply use issue consent "exact reply" or issue decline "exact reply". Never submit without consent.'};
@@ -246,7 +296,7 @@ function issue() {
     s.issue = {...s.issue, status: 'declined', decision: record};
     return {declined: record.sha256, sent: false, next: 'Nothing was sent and no consent was recorded. Do not ask again unless the owner asks.'};
   }
-  check(a === 'submit', 'issue draft | preview [@file|-] | consent "exact reply" | decline "exact reply" | submit');
+  check(a === 'submit', 'issue draft [@finding.json] | preview | consent "exact reply" | decline "exact reply" | submit');
   check(s.issue?.status === 'consented', s.issue?.status === 'submitted' ? 'Already submitted; one consent sends once' :
     'Submit needs the owner\'s consent to the previewed report: issue preview, ask, then issue consent');
   const cfg = sinkConfig();
@@ -382,8 +432,10 @@ function execute() {
       check(nonempty(program) && argv.every(v=>typeof v==='string'),'Invalid probe arguments');
       const r=spawnSync(program,argv,{encoding:'utf8',timeout:15000,maxBuffer:1024*1024});
       event.probe={command:spec.probe,exit:r.status,stdout:r.stdout,stderr:r.stderr,error:r.error?.message};
-      check(!r.error && r.status===0 && nonempty((r.stdout||'')+(r.stderr||'')),
-        'Proof capability unavailable or silent. Inspect audit, choose a feasible approach or report the blocker.');
+      check(!r.error && r.status===0,'Proof capability unavailable or silent: the probe '+(r.error ? 'could not run: '+r.error.message : 'exited '+r.status)+
+        '. Inspect audit, choose a feasible approach or report the blocker.');
+      check(nonempty((r.stdout||'')+(r.stderr||'')),'Proof capability unavailable or silent: the probe exited 0 but printed nothing. '+
+        'A probe must print what it observed to stdout or stderr (the checked value, version or a marker line); a silent success is refused.');
     } else {
       check(nonempty(spec.probe?.observation) && nonempty(spec.probe?.source),
         'Need probe: executable argument array or {source, observation} for an observed capability. See --help.');
@@ -495,15 +547,15 @@ try {
   if (['help','--help','-h'].includes(cmd)) {
     output({version: flow.version, input:"JSON via '@cheapgpt/file.json' or - for stdin",
       init:'init DIRECT|PLAN slug reason [--request FILE[#Heading]]: without --request the recorded owner turn is the request; with it the file, or its bounded markdown section under Heading, is the request and the owner turn stays the receipt',brief:{goal:'string',scope:'string',source:'string',
-        probe:'[executable,...args] or {source,observation} establishing that proof is feasible',
+        probe:'[executable,...args] that exits 0 and prints what it observed (a silent success is refused), or {source,observation}, establishing that proof is feasible',
         assignments:[{role:'dynamic',brief:'string'}],
         outcomes:[{id:'unique',input:'string',proof:'observable result',kind:flow.kinds,integrated:true,command:'optional argv array'}]},
       plan:"plan '@cheapgpt/plan.json' ACTOR. Brief fields plus approach, optional suggestions string array, settled (required string array on each outcome). Dynamic and/or mechanical.",
       loop:['packet ROLE','build ROLE ACTOR evidence','run ID -- executable args','review-request [--diagnostic]','review ACTOR TOKEN "@cheapgpt/verdicts.json"','verify'],
       recovery:['report','audit','note reason','correct reason','replan reason','stop reason'],
       records:['hook-check --after ISO_TIMESTAMP','hook-check CODE','turn [exact text or stdin]','usage ROLE "@cheapgpt/usage.json"','accept "exact new user reply"'],
-      issue:{when:'only after the task is DONE or STOPPED, when the owner asks to report a problem met',
-        steps:['issue draft','issue preview [@file|-]','issue consent "exact owner reply" | issue decline "exact owner reply"','issue submit'],
+      issue:{when:'only after the task is DONE or STOPPED, when the owner asks to report a problem met; only a transferable cheapGPT workflow failure is reported, never a product-only defect',
+        steps:['issue draft (lists citable record events and the finding schema)','issue draft @cheapgpt/issue/finding.json (transferable false ends reporting)','issue preview','issue consent "exact owner reply" | issue decline "exact owner reply"','issue submit'],
         sink:'.cheapgpt/report-sink.json {"command":[argv; reads the report on stdin],"preview":[optional argv],"consent":"optional path for the consent record"}; without it nothing is sent'}});
     process.exit(0);
   }
