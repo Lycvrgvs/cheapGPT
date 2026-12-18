@@ -203,3 +203,37 @@ test('discover the contract, reject unavailable proof and retain diagnostics wit
   assert.deepEqual(ok('report').usageUnknown,['root','dynamic','reviewer']);
   assert.ok(ok('audit').events.some(e=>e.probe?.exit===2));
 });
+
+test('init takes an external task file or its bounded markdown section as the request and keeps the owner turn as receipt', t => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'cg-request-'));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const run = (...args) => spawnSync(process.execPath, [tool, ...args], { cwd, encoding: 'utf8', timeout: 15000 });
+  const ok = (...args) => { const r = run(...args); assert.equal(r.status, 0, r.stdout + r.stderr); return JSON.parse(r.stdout); };
+  const refuse = (...args) => assert.notEqual(run(...args).status, 0, args.join(' '));
+  fs.writeFileSync(path.join(cwd, 'START.md'), '# Trial\r\nSetup text.\r\n\r\n## Task\r\nBuild the replay tool.\r\n### Detail\r\nReport rejections.\r\n\r\n## Evidence\r\nNot part of the task.\r\n');
+  ok('turn', 'done');
+  refuse('init', 'DIRECT', 'replay', 'reason', '--request', 'START.md#Missing');
+  refuse('init', 'DIRECT', 'replay', 'reason', '--request', '../START.md');
+  refuse('init', 'DIRECT', 'replay', '--request', 'START.md#Task');
+  ok('init', 'DIRECT', 'replay', 'Bounded CLI', '--request', 'START.md#Task');
+  const s = ok('audit').record;
+  assert.equal(s.request, 'Build the replay tool.\n### Detail\nReport rejections.');
+  assert.equal(s.reason, 'Bounded CLI');
+  assert.deepEqual({ file: s.requestSource.file, section: s.requestSource.section }, { file: 'START.md', section: 'Task' });
+  assert.match(s.requestSource.sha256, /^[a-f0-9]{64}$/);
+  assert.deepEqual({ turn: s.receipt.turn, prompt: s.receipt.prompt }, { turn: 1, prompt: 'done' });
+  assert.equal(ok('status').request, s.request);
+  ok('stop', 'test over');
+  ok('turn', 'Build it from the whole file');
+  ok('init', 'PLAN', 'whole', '--request', 'START.md', 'Whole file');
+  const w = ok('audit').record;
+  assert.match(w.request, /Not part of the task/);
+  assert.equal(w.requestSource.section, null);
+  assert.equal(w.receipt.prompt, 'Build it from the whole file');
+  ok('stop', 'test over');
+  ok('turn', 'Print hello');
+  ok('init', 'DIRECT', 'hello', 'Plain');
+  const p = ok('audit').record;
+  assert.equal(p.request, 'Print hello');
+  assert.equal(p.requestSource, null);
+});

@@ -76,7 +76,7 @@ function status() {
   const line = s.route ? 'cheapGPT · '+s.route+' · '+progress : 'cheapGPT · Ready';
   return {line,open:items.filter(i=>i.status!=='MET').map(i=>i.id),pending:pending && {token:pending.token,ids:pending.ids,diagnostic:pending.diagnostic},
     builders:s.builders, lastNote:s.note, verifiedCurrent:!!rev && rev===s.verified,
-    request:s.request, assignments:s.spec?.assignments, state:s.state,route:s.route,slug:s.slug,revision:rev,verified:s.verified,
+    request:s.request, requestSource:s.requestSource, assignments:s.spec?.assignments, state:s.state,route:s.route,slug:s.slug,revision:rev,verified:s.verified,
     outcomes:items,next,attempts:s.attempts,reportedCost:s.cost,usage:s.usage};
 }
 function reviewable(item) {
@@ -296,9 +296,31 @@ function execute() {
   }
   if (cmd === 'init') {
     check(!s.state || ['DONE','STOPPED'].includes(s.state), 'Task already active');
-    check(Object.hasOwn(flow.start,a) && nonempty(b), 'init DIRECT|PLAN slug reason');
+    const usage = 'init DIRECT|PLAN slug reason [--request FILE[#Heading]]';
+    const at = args.indexOf('--request'), rest = args.slice(2).filter((x,i) => at < 0 || (i+2 !== at && i+2 !== at+1));
+    check(Object.hasOwn(flow.start,a) && nonempty(b) && b !== '--request' && rest.some(nonempty), usage);
+    // The owner's turn stays the receipt; an external task file may supply the request text.
+    let request = s.prompt, requestSource = null;
+    if (at >= 0) {
+      const [name, heading] = (args[at+1] || '').split('#');
+      const full = path.resolve(name || '.'), rel = path.relative('.', full);
+      check(nonempty(name) && rel && !rel.startsWith('..') && !path.isAbsolute(rel) && fs.statSync(full, {throwIfNoEntry:false})?.isFile(),
+        'The --request file must exist inside the project. ' + usage);
+      const text = read(full);
+      request = text;
+      if (heading !== undefined) {
+        const lines = text.split(/\r?\n/), start = lines.findIndex(l => /^#{1,6}\s/.test(l) && l.replace(/^#+\s+/, '').trim() === heading.trim());
+        check(nonempty(heading) && start >= 0, 'No markdown heading "' + heading + '" in ' + rel);
+        const level = lines[start].match(/^#+/)[0].length;
+        const end = lines.findIndex((l, i) => i > start && (l.match(/^(#{1,6})\s/)?.[1].length ?? 7) <= level);
+        request = lines.slice(start + 1, end < 0 ? undefined : end).join('\n').trim();
+      }
+      check(nonempty(request), 'The requested task text is empty');
+      requestSource = {file: rel.split(path.sep).join('/'), section: heading ?? null, sha256: digest(request)};
+    }
     s = {version:flow.version,task:randomUUID(),state:flow.start[a],route:a,slug:b,
-      reason:words(2),prompt:s.prompt,turn:s.turn,request:s.prompt,promptHook:s.promptHook,lastHook:s.lastHook,hookReceipt:s.hookReceipt,actors:['root','user'],
+      reason:rest.join(' '),prompt:s.prompt,turn:s.turn,request,requestSource,receipt:{turn:s.turn,prompt:s.prompt ?? null,hook:s.promptHook ?? null},
+      promptHook:s.promptHook,lastHook:s.lastHook,hookReceipt:s.hookReceipt,actors:['root','user'],
       attempts:0,usage:[],cost:null,runs:{},builders:{}};
     event.flow = flow;
     return;
@@ -472,7 +494,7 @@ try {
   if (cmd === 'version') { console.log(flow.version); process.exit(0); }
   if (['help','--help','-h'].includes(cmd)) {
     output({version: flow.version, input:"JSON via '@cheapgpt/file.json' or - for stdin",
-      init:'init DIRECT|PLAN slug reason',brief:{goal:'string',scope:'string',source:'string',
+      init:'init DIRECT|PLAN slug reason [--request FILE[#Heading]]: without --request the recorded owner turn is the request; with it the file, or its bounded markdown section under Heading, is the request and the owner turn stays the receipt',brief:{goal:'string',scope:'string',source:'string',
         probe:'[executable,...args] or {source,observation} establishing that proof is feasible',
         assignments:[{role:'dynamic',brief:'string'}],
         outcomes:[{id:'unique',input:'string',proof:'observable result',kind:flow.kinds,integrated:true,command:'optional argv array'}]},
